@@ -73,11 +73,14 @@ const TELEMETRY_CHANNELS = [
   },
 ] as const;
 
-export function TelemetrySocialLinks() {
+export function TelemetrySocialLinks({ compact = false }: { compact?: boolean }) {
   const links = useSiteContent().global.social_links;
 
   return (
-    <div className="engineering-note__socials" aria-label="Media sosial GitHub, Instagram, TikTok, dan WhatsApp">
+    <div
+      className={`engineering-note__socials${compact ? " engineering-note__socials--compact" : ""}`}
+      aria-label="Media sosial GitHub, Instagram, TikTok, dan WhatsApp"
+    >
       {TELEMETRY_CHANNELS.map((channel) => {
         const href = findSocialHref(links, channel.labelPattern, channel.hostPattern);
         const content = (

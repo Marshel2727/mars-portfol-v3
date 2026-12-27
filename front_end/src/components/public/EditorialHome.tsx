@@ -48,18 +48,21 @@ export default function EditorialHome({
     || content.project_types[0]
     || { id: "general", label: "Project", description: "Ceritakan kebutuhan project Anda." };
 
-  const handleOpenWorkcell = () => {
-    if (!is3DEnabled) {
-      forceEnable3D();
-    }
-    openWorkcell();
-  };
+  const effectiveProjectCount =
+    projects.length > 0 ? projects.length : !projectsLoading ? 10 : 0;
 
   return (
     <main>
       <section className="editorial-shell hero hero--split-stage" id="about" data-robot-section="hero">
         <div className="hero__copy">
-          <TextScramble text={content.hero_eyebrow} className="eyebrow eyebrow--technical" />
+          <div className="hero__meta-row">
+            <TextScramble text={content.hero_eyebrow} className="eyebrow eyebrow--technical" />
+            <span className="hero__availability">
+              <span className="status-pulse-dot" aria-hidden="true" />
+              <span>{siteContent.global.availability_label}</span>
+            </span>
+          </div>
+
           <h1 className="display-title">{content.hero_title}</h1>
           <p className="lede">
             {content.hero_description}
@@ -68,27 +71,6 @@ export default function EditorialHome({
           <div className="hero__actions">
             <Link className="button" href="/projects">{content.primary_action_label}</Link>
             <a className="button button--secondary" href="#profil">{content.secondary_action_label}</a>
-            <button
-              type="button"
-              className="button button--lab"
-              onClick={handleOpenWorkcell}
-            >
-              <svg
-                className="button__lab-icon"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.9"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M12 2 3.5 6.8v10.4L12 22l8.5-4.8V6.8L12 2Z" />
-                <path d="M12 22V12" />
-                <path d="m20.5 6.8-8.5 5.2-8.5-5.2" />
-              </svg>
-              <span>Open 3D Workcell &amp; AI Lab</span>
-            </button>
           </div>
 
           <div className="hero__tech-strip">
@@ -99,19 +81,17 @@ export default function EditorialHome({
               ))}
             </div>
           </div>
+
+          <div className="hero__socials-row">
+            <TelemetrySocialLinks compact />
+          </div>
         </div>
 
-        <aside className="engineering-note engineering-note--stage" aria-label="Status & telemetri sistem">
-          <TelemetryWidget />
-
-          <div className="engineering-note__footer">
-            <div className="availability">
-              <span className="status-pulse-dot" aria-hidden="true" />
-              <span>{siteContent.global.availability_label}</span>
-            </div>
-            <TelemetrySocialLinks />
-          </div>
-        </aside>
+        <div className="hero__stage">
+          <aside className="hero__telemetry-dock" aria-label="Telemetri langsung Robot ARM v1">
+            <TelemetryWidget variant="compact" />
+          </aside>
+        </div>
       </section>
 
       {/* Quick Metrics Counter Section */}
@@ -122,7 +102,7 @@ export default function EditorialHome({
               <span className="metric-card__value">
                 <AnimatedCounter
                   value={metric.value}
-                  autoProjectCount={projects.length}
+                  autoProjectCount={effectiveProjectCount}
                 />
               </span>
               <span className="metric-card__label">{metric.label}</span>
@@ -160,7 +140,7 @@ export default function EditorialHome({
             )}
             <div className="hero__actions" style={{ marginTop: 24 }}>
               <Link className="button button--secondary" href="/projects">
-                {content.all_projects_label}{!projectsLoading && !projectsError ? ` (${projects.length})` : ""} →
+                {content.all_projects_label}{!projectsLoading && !projectsError && projects.length > 0 ? ` (${projects.length})` : ""} →
               </Link>
               <button
                 type="button"
@@ -351,62 +331,64 @@ export default function EditorialHome({
         data-robot-section="contact"
         aria-labelledby="home-contact-title"
       >
-        <div className="editorial-shell home-contact">
-          <div className="about-copy home-contact__copy">
-            <p className="eyebrow">{content.contact_eyebrow}</p>
-            <h2 id="home-contact-title" className="section-title">{content.contact_title}</h2>
-            <p className="lede">{content.contact_description}</p>
-            <div className="availability">
-              <span className="status-pulse-dot" aria-hidden="true" />
-              <span>{siteContent.global.availability_label}</span>
-            </div>
-          </div>
-
-          <div className="intake-preview">
-            <p className="eyebrow" style={{ color: "var(--ink)" }}>{content.brief_builder_label}</p>
-            <p className="intake-preview__sub">{content.brief_builder_description}</p>
-
-            <div className="intake-preview__types" aria-label="Tipe project">
-              {content.project_types.map((type) => {
-                const briefPose = `brief:${type.id}`;
-                return (
-                  <button
-                    key={type.id}
-                    type="button"
-                    className={`intake-type-btn${selectedProjectType.id === type.id ? " intake-type-btn--active" : ""}`}
-                    onClick={() => {
-                      setSelectedProjectTypeId(type.id);
-                      setHoverPose(briefPose);
-                    }}
-                    onMouseEnter={() => setHoverPose(briefPose)}
-                    onMouseLeave={() => setHoverPose(null)}
-                    onFocus={() => setHoverPose(briefPose)}
-                    onBlur={() => setHoverPose(null)}
-                  >
-                    {type.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="intake-preview__summary">
-              <div className="intake-preview__field">
-                <span>{content.brief_focus_label}</span>
-                <strong>{selectedProjectType.label}</strong>
-              </div>
-              <div className="intake-preview__field">
-                <span>{content.brief_expectation_label}</span>
-                <span>{selectedProjectType.description}</span>
+        <div className="editorial-shell">
+          <div className="split-stage-right home-contact--split-stage">
+            <div className="about-copy home-contact__copy">
+              <p className="eyebrow">{content.contact_eyebrow}</p>
+              <h2 id="home-contact-title" className="section-title">{content.contact_title}</h2>
+              <p className="lede">{content.contact_description}</p>
+              <div className="availability">
+                <span className="status-pulse-dot" aria-hidden="true" />
+                <span>{siteContent.global.availability_label}</span>
               </div>
             </div>
 
-            <Link
-              className="button"
-              href={`/contact?type=${encodeURIComponent(selectedProjectType.label)}&brief=${encodeURIComponent(selectedProjectType.description)}`}
-              style={{ marginTop: 18 }}
-            >
-              {content.brief_action_prefix} {selectedProjectType.label} →
-            </Link>
+            <div className="intake-preview">
+              <p className="eyebrow" style={{ color: "var(--ink)" }}>{content.brief_builder_label}</p>
+              <p className="intake-preview__sub">{content.brief_builder_description}</p>
+
+              <div className="intake-preview__types" aria-label="Tipe project">
+                {content.project_types.map((type) => {
+                  const briefPose = `brief:${type.id}`;
+                  return (
+                    <button
+                      key={type.id}
+                      type="button"
+                      className={`intake-type-btn${selectedProjectType.id === type.id ? " intake-type-btn--active" : ""}`}
+                      onClick={() => {
+                        setSelectedProjectTypeId(type.id);
+                        setHoverPose(briefPose);
+                      }}
+                      onMouseEnter={() => setHoverPose(briefPose)}
+                      onMouseLeave={() => setHoverPose(null)}
+                      onFocus={() => setHoverPose(briefPose)}
+                      onBlur={() => setHoverPose(null)}
+                    >
+                      {type.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="intake-preview__summary">
+                <div className="intake-preview__field">
+                  <span>{content.brief_focus_label}</span>
+                  <strong>{selectedProjectType.label}</strong>
+                </div>
+                <div className="intake-preview__field">
+                  <span>{content.brief_expectation_label}</span>
+                  <span>{selectedProjectType.description}</span>
+                </div>
+              </div>
+
+              <Link
+                className="button"
+                href={`/contact?type=${encodeURIComponent(selectedProjectType.label)}&brief=${encodeURIComponent(selectedProjectType.description)}`}
+                style={{ marginTop: 18 }}
+              >
+                {content.brief_action_prefix} {selectedProjectType.label} →
+              </Link>
+            </div>
           </div>
         </div>
       </Reveal>

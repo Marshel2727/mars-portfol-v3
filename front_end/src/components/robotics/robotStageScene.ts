@@ -199,43 +199,43 @@ const ROOM_CAM_MAX_Z = 1.18;
 const THEME_PALETTES: Record<Theme | 'darkLab', ThemeRigPalette> = {
   light: {
     keyColor: new THREE.Color('#fff9f0'),
-    keyIntensity: 2.4,
-    rimColor: new THREE.Color('#d2eef0'),
-    rimIntensity: 1.45,
-    fillColor: new THREE.Color('#f6e7d4'),
-    fillIntensity: 0.9,
+    keyIntensity: 2.25,
+    rimColor: new THREE.Color('#d8f0ee'),
+    rimIntensity: 1.65,
+    fillColor: new THREE.Color('#fff3e2'),
+    fillIntensity: 1.1,
     hemiSky: new THREE.Color('#fffbf4'),
     hemiGround: new THREE.Color('#dfd7c7'),
-    hemiIntensity: 0.85,
-    envIntensity: 1.1,
-    shadowOpacity: 0.15,
-    exposure: 1.1,
+    hemiIntensity: 1.02,
+    envIntensity: 1.18,
+    shadowOpacity: 0.13,
+    exposure: 1.08,
     latticePrimary: new THREE.Color('#c85233'),
     latticeSecondary: new THREE.Color('#0e5655'),
-    latticeLineOpacity: 0.18,
-    latticeDotOpacity: 0.45,
+    latticeLineOpacity: 0.12,
+    latticeDotOpacity: 0.34,
     plinthRingColor: new THREE.Color('#0e5655'),
-    plinthBodyColor: new THREE.Color('#ded8ca'),
+    plinthBodyColor: new THREE.Color('#cfc8b8'),
   },
   dark: {
     keyColor: new THREE.Color('#fff6ec'),
-    keyIntensity: 2.35,
+    keyIntensity: 2.1,
     rimColor: new THREE.Color('#7ce3dd'),
-    rimIntensity: 2.9,
-    fillColor: new THREE.Color('#f08258'),
-    fillIntensity: 1.45,
+    rimIntensity: 2.15,
+    fillColor: new THREE.Color('#e89c78'),
+    fillIntensity: 0.95,
     hemiSky: new THREE.Color('#a6d0d4'),
     hemiGround: new THREE.Color('#1c2725'),
-    hemiIntensity: 0.86,
-    envIntensity: 1.32,
-    shadowOpacity: 0.34,
-    exposure: 1.14,
+    hemiIntensity: 0.95,
+    envIntensity: 1.18,
+    shadowOpacity: 0.3,
+    exposure: 1.06,
     latticePrimary: new THREE.Color('#f07852'),
     latticeSecondary: new THREE.Color('#71c9c2'),
-    latticeLineOpacity: 0.28,
-    latticeDotOpacity: 0.62,
-    plinthRingColor: new THREE.Color('#71c9c2'),
-    plinthBodyColor: new THREE.Color('#1a2320'),
+    latticeLineOpacity: 0.18,
+    latticeDotOpacity: 0.44,
+    plinthRingColor: new THREE.Color('#48a9a3'),
+    plinthBodyColor: new THREE.Color('#141c1a'),
   },
   darkLab: {
     keyColor: new THREE.Color('#fff6ec'),
@@ -263,6 +263,33 @@ const LED_CYAN = new THREE.Color('#46e0f0');
 const LED_BRIGHT_CYAN = new THREE.Color('#5ce1ff');
 const LED_AMBER = new THREE.Color('#ff9632');
 const LED_PEDESTAL_AMBER = new THREE.Color('#fa7014');
+const WORKFLOW_RIM_CYAN = new THREE.Color('#5ce1ff');
+
+/** Soft radial-gradient alphaMap for Mode A pedestal ambient-occlusion contact shadow */
+function createContactShadowTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const half = size * 0.5;
+  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+  grad.addColorStop(0.0, '#ffffff');
+  grad.addColorStop(0.42, '#d8d8d8');
+  grad.addColorStop(0.68, '#666666');
+  grad.addColorStop(0.88, '#161616');
+  grad.addColorStop(1.0, '#000000');
+
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
 
 function wrapConveyorY(y: number): number {
   const half = WORKCELL_CONVEYOR_SPAN * 0.5;
@@ -599,10 +626,11 @@ export class RobotStageSceneController {
   private dracoLoader: DRACOLoader;
   private gltfLoader: GLTFLoader;
 
-  // Procedural 3K twill carbon textures (disposed cleanly on teardown)
+  // Procedural 3K twill carbon textures & Mode A AO shadow texture (disposed cleanly on teardown)
   private carbonColorTex: THREE.CanvasTexture | null = null;
   private carbonBumpTex: THREE.CanvasTexture | null = null;
   private carbonRoughTex: THREE.CanvasTexture | null = null;
+  private contactShadowTex: THREE.CanvasTexture | null = null;
 
   // Lighting rig
   private hemiLight: THREE.HemisphereLight;
@@ -709,10 +737,11 @@ export class RobotStageSceneController {
   // Current damped joint & camera state
   private currentQ: Joint4 = poseDegToRad(BOOT_FOLDED_POSE).q;
   private currentAlpha = poseDegToRad(BOOT_FOLDED_POSE).alpha;
-  private currentLookAt = new THREE.Vector3(-0.13, 0.125, 0.05);
-  private targetCamPos = new THREE.Vector3(0.36, 0.27, 0.48);
-  private targetCamLook = new THREE.Vector3(-0.13, 0.125, 0.05);
+  private currentLookAt = new THREE.Vector3(-0.145, 0.095, 0.02);
+  private targetCamPos = new THREE.Vector3(0.40, 0.30, 0.72);
+  private targetCamLook = new THREE.Vector3(-0.145, 0.095, 0.02);
   private userOrbiting = false;
+  private workflowRimTint = 0;
 
   // Workcell state machine
   private workcellStage: ChoreoStage = 'IDLE';
@@ -802,7 +831,7 @@ export class RobotStageSceneController {
 
     // 2. Scene, Camera, Controls
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(38, 16 / 9, 0.01, 20);
+    this.camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.01, 20);
 
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
@@ -850,7 +879,7 @@ export class RobotStageSceneController {
     this.scene.add(this.rimLight);
 
     this.fillLight = new THREE.PointLight(pal.fillColor, pal.fillIntensity, 2.4);
-    this.fillLight.position.set(0.35, 0.28, 0.48);
+    this.fillLight.position.set(-0.42, 0.36, 0.78);
     this.scene.add(this.fillLight);
 
     // 4b. Mode B Enclosed 360° Interior Fills & Dynamic Synchronized Workcell PointLights
@@ -883,14 +912,16 @@ export class RobotStageSceneController {
     shadowPlane.receiveShadow = true;
     this.studioFloorGroup.add(shadowPlane);
 
-    // Subtle soft radial contact disc under pedestal (visible even if shadows downgrade)
+    // Soft radial-gradient AO contact shadow under Mode A pedestal
+    this.contactShadowTex = createContactShadowTexture();
     this.contactDiscMat = new THREE.MeshBasicMaterial({
       color: 0x000000,
+      alphaMap: this.contactShadowTex,
       transparent: true,
-      opacity: this.theme === 'light' ? 0.08 : 0.22,
+      opacity: this.theme === 'light' ? 0.26 : 0.48,
       depthWrite: false,
     });
-    const contactDisc = new THREE.Mesh(new THREE.CircleGeometry(0.115, 40), this.contactDiscMat);
+    const contactDisc = new THREE.Mesh(new THREE.CircleGeometry(0.145, 48), this.contactDiscMat);
     contactDisc.rotation.x = -Math.PI / 2;
     contactDisc.position.y = -0.0002;
     this.studioFloorGroup.add(contactDisc);
@@ -900,41 +931,41 @@ export class RobotStageSceneController {
 
     this.plinthBodyMat = new THREE.MeshStandardMaterial({
       color: pal.plinthBodyColor,
-      metalness: 0.22,
-      roughness: 0.48,
+      metalness: 0.35,
+      roughness: 0.42,
     });
     const plinthCylinder = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.104, 0.112, 0.012, 48),
+      new THREE.CylinderGeometry(0.098, 0.106, 0.009, 64),
       this.plinthBodyMat
     );
-    plinthCylinder.position.y = -0.006;
+    plinthCylinder.position.y = -0.0045;
     plinthCylinder.receiveShadow = true;
     this.plinthGroup.add(plinthCylinder);
 
     this.plinthLedMat = new THREE.MeshStandardMaterial({
       color: pal.plinthRingColor,
       emissive: pal.plinthRingColor,
-      emissiveIntensity: 1.25,
+      emissiveIntensity: this.theme === 'light' ? 0.48 : 0.7,
       roughness: 0.25,
       metalness: 0.1,
     });
     const plinthRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.104, 0.0018, 12, 64),
+      new THREE.TorusGeometry(0.0985, 0.0012, 12, 72),
       this.plinthLedMat
     );
     plinthRing.rotation.x = Math.PI / 2;
-    plinthRing.position.y = 0.0002;
+    plinthRing.position.y = 0.0001;
     this.plinthGroup.add(plinthRing);
 
     this.reachRingMat = new THREE.MeshBasicMaterial({
       color: pal.latticeSecondary,
       transparent: true,
-      opacity: 0.18,
+      opacity: this.theme === 'light' ? 0.11 : 0.15,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     const innerReachRing = new THREE.Mesh(
-      new THREE.RingGeometry(WORKSPACE_R_MIN - 0.0009, WORKSPACE_R_MIN + 0.0009, 64),
+      new THREE.RingGeometry(WORKSPACE_R_MIN - 0.0006, WORKSPACE_R_MIN + 0.0006, 64),
       this.reachRingMat
     );
     innerReachRing.rotation.x = -Math.PI / 2;
@@ -942,7 +973,7 @@ export class RobotStageSceneController {
     this.plinthGroup.add(innerReachRing);
 
     const outerReachRing = new THREE.Mesh(
-      new THREE.RingGeometry(WORKSPACE_R_MAX - 0.0009, WORKSPACE_R_MAX + 0.0009, 72),
+      new THREE.RingGeometry(WORKSPACE_R_MAX - 0.0006, WORKSPACE_R_MAX + 0.0006, 72),
       this.reachRingMat
     );
     outerReachRing.rotation.x = -Math.PI / 2;
@@ -1072,7 +1103,7 @@ export class RobotStageSceneController {
     this.currentLookAt.set(...initialHeroCam.lookAt);
     this.targetCamPos.set(...initialHeroCam.position);
     this.targetCamLook.set(...initialHeroCam.lookAt);
-    this.camera.fov = initialHeroCam.fov ?? 38;
+    this.camera.fov = initialHeroCam.fov ?? 34;
     this.camera.updateProjectionMatrix();
     this.camera.lookAt(this.currentLookAt);
 
@@ -1165,6 +1196,13 @@ export class RobotStageSceneController {
     this.aiTargetRing.visible = isWorkcell && this.aiActive;
     this.controls.enabled = isWorkcell;
 
+    // Mode A uses true 3-point front-left soft fill; Mode B restores calibrated workcell fill position
+    if (isWorkcell) {
+      this.fillLight.position.set(0.35, 0.28, 0.48);
+    } else {
+      this.fillLight.position.set(-0.42, 0.36, 0.78);
+    }
+
     // Mode B interior fill & dynamic point lights active only in Workcell mode
     this.workcellInteriorFill.intensity = isWorkcell ? 1.05 : 0;
     this.workcellBackFill.intensity = isWorkcell ? 0.85 : 0;
@@ -1230,11 +1268,11 @@ export class RobotStageSceneController {
           m.envMapIntensity = 1.4;
           m.needsUpdate = true;
         } else if (BURNISHED_GOLD_MATS.has(baseName)) {
-          // Burnished Titanium-Gold caps, J1 labyrinth ring & jaw carriers
+          // Burnished Titanium-Gold caps, J1 labyrinth ring & jaw carriers (controlled satin sheen)
           m.color.set('#cfa046');
           m.metalness = 0.92;
-          m.roughness = 0.24;
-          m.envMapIntensity = 1.55;
+          m.roughness = 0.28;
+          m.envMapIntensity = 1.32;
           m.needsUpdate = true;
         } else if (baseName.includes('Decal')) {
           // Technical decals stay ultra-legible without z-fighting
@@ -1917,6 +1955,11 @@ export class RobotStageSceneController {
 
     const targetKeyColor = this.tmpColorA.copy(basePal.keyColor).lerp(labPal.keyColor, b);
     const targetRimColor = this.tmpColorB.copy(basePal.rimColor).lerp(labPal.rimColor, b);
+    // Subtle cyan rim kiss on the inverse workflow band in Light Mode without darkening studio shadows
+    const wfRim = this.mode === 'editorial' && this.theme === 'light' ? this.workflowRimTint : 0;
+    if (wfRim > 0.001) {
+      targetRimColor.lerp(WORKFLOW_RIM_CYAN, wfRim);
+    }
     const alpha = Math.min(1, dt / THEME_TRANSITION_SECONDS);
 
     this.currentPalette.keyColor.lerp(targetKeyColor, alpha);
@@ -1927,7 +1970,9 @@ export class RobotStageSceneController {
 
     this.currentPalette.rimColor.lerp(targetRimColor, alpha);
     this.currentPalette.rimIntensity +=
-      (basePal.rimIntensity + (labPal.rimIntensity - basePal.rimIntensity) * b -
+      (basePal.rimIntensity +
+        (labPal.rimIntensity - basePal.rimIntensity) * b +
+        wfRim * 0.45 -
         this.currentPalette.rimIntensity) *
       alpha;
 
@@ -1998,7 +2043,8 @@ export class RobotStageSceneController {
     this.hemiLight.intensity = this.currentPalette.hemiIntensity;
     this.scene.environmentIntensity = this.currentPalette.envIntensity;
     this.shadowCatcherMat.opacity = this.currentPalette.shadowOpacity;
-    this.contactDiscMat.opacity = this.theme === 'light' && b < 0.5 ? 0.08 : 0.22;
+    this.contactDiscMat.opacity = this.theme === 'light' && b < 0.5 ? 0.26 : 0.48;
+    this.reachRingMat.opacity = this.theme === 'light' && b < 0.5 ? 0.11 : 0.15;
     this.renderer.toneMappingExposure = this.currentPalette.exposure;
 
     this.plinthBodyMat.color.copy(this.currentPalette.plinthBodyColor);
@@ -2135,6 +2181,7 @@ export class RobotStageSceneController {
     const isMobile = this.viewportWidth < MOBILE_BREAKPOINT;
 
     if (this.routeVariant === 'ambient') {
+      this.workflowRimTint = 0;
       const ptrDamp = 1 - Math.exp(-4.5 * dt);
       this.dampedPointerX += (this.pointerNormX - this.dampedPointerX) * ptrDamp;
       this.dampedPointerY += (this.pointerNormY - this.dampedPointerY) * ptrDamp;
@@ -2171,17 +2218,21 @@ export class RobotStageSceneController {
       this.isFinePointer &&
       !isMobile
     ) {
-      const baseTcp = computeFkTcp(targetQ, L4_TCP);
-      const rawX = baseTcp[0] + this.dampedPointerY * -0.018;
-      const rawY = baseTcp[1] + this.dampedPointerX * -0.032;
-      const rawZ = clamp(baseTcp[2] - this.dampedPointerY * 0.02, 0.068, 0.235);
+      const ptrMag = Math.hypot(this.dampedPointerX, this.dampedPointerY);
+      const ikBlend = clamp(ptrMag * 0.28, 0, 0.28);
+      if (ikBlend > 0.002) {
+        const baseTcp = computeFkTcp(targetQ, L4_TCP);
+        const rawX = baseTcp[0] + this.dampedPointerY * -0.018;
+        const rawY = baseTcp[1] + this.dampedPointerX * -0.032;
+        const rawZ = clamp(baseTcp[2] - this.dampedPointerY * 0.02, 0.068, 0.255);
 
-      const rRaw = Math.hypot(rawX, rawY);
-      const rSafe = clamp(rRaw, WORKSPACE_R_MIN, WORKSPACE_R_MAX);
-      const scale = rRaw > 1e-4 ? rSafe / rRaw : 1;
-      const ikQ = solveIk4Dof([rawX * scale, rawY * scale, rawZ], 24.0, L4_TCP);
+        const rRaw = Math.hypot(rawX, rawY);
+        const rSafe = clamp(rRaw, WORKSPACE_R_MIN, WORKSPACE_R_MAX);
+        const scale = rRaw > 1e-4 ? rSafe / rRaw : 1;
+        const ikQ = solveIk4Dof([rawX * scale, rawY * scale, rawZ], 12.0, L4_TCP);
 
-      targetQ = clampJoint4Rad(lerpJoint4(targetQ, ikQ, 0.4));
+        targetQ = clampJoint4Rad(lerpJoint4(targetQ, ikQ, ikBlend));
+      }
     }
 
     if (!this.reducedMotion && !this.bootActive) {
@@ -2220,13 +2271,20 @@ export class RobotStageSceneController {
     this.currentLookAt.lerp(this.targetCamLook, camDamp);
     this.camera.lookAt(this.currentLookAt);
 
-    const targetFov = sampled.camera.fov ?? 38;
+    const targetFov = sampled.camera.fov ?? 34;
     if (Math.abs(this.camera.fov - targetFov) > 0.02) {
       this.camera.fov += (targetFov - this.camera.fov) * camDamp;
       this.camera.updateProjectionMatrix();
     }
 
-    this.plinthLedMat.emissiveIntensity = 1.1 + Math.sin(nowSec * 2.4) * 0.2;
+    // Subtle <= 0.30 cyan rim accent around the workflow band (index 4) in Light Mode
+    const workflowProx = smoothstep(clamp(1 - Math.abs(this.scrollProgress - 4), 0, 1));
+    this.workflowRimTint = workflowProx * 0.28;
+
+    this.plinthLedMat.emissiveIntensity =
+      this.theme === 'light'
+        ? 0.48 + Math.sin(nowSec * 2.4) * 0.08
+        : 0.7 + Math.sin(nowSec * 2.4) * 0.12;
     this.updateGripperStatusLed(dt, nowSec);
 
     return sampled.darkLabBlend;
@@ -2785,13 +2843,15 @@ export class RobotStageSceneController {
 
     disposeObjectTree(this.scene);
 
-    // Explicitly dispose procedural carbon weave textures even if robot never loaded
+    // Explicitly dispose procedural carbon weave & AO contact shadow textures
     this.carbonColorTex?.dispose();
     this.carbonBumpTex?.dispose();
     this.carbonRoughTex?.dispose();
+    this.contactShadowTex?.dispose();
     this.carbonColorTex = null;
     this.carbonBumpTex = null;
     this.carbonRoughTex = null;
+    this.contactShadowTex = null;
 
     this.envRenderTarget.dispose();
     this.pmrem.dispose();

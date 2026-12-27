@@ -109,10 +109,10 @@ export interface RobotStageContextValue {
 export const DEFAULT_AI_TARGET_MM: Vec3Tuple = [195, 20, 145];
 
 export const DEFAULT_TELEMETRY_SNAPSHOT: TelemetrySnapshot = {
-  qDeg: [18, -14, -22, 28],
-  gripperMm: 41.3,
-  alphaDeg: 44,
-  tcpMm: [182, 24, 194],
+  qDeg: [18, -20, -10, 32],
+  gripperMm: 39.7,
+  alphaDeg: 42,
+  tcpMm: [158, 51, 235],
   activeSection: 'hero',
   mode: 'editorial',
   workcellPhase: 'IDLE',

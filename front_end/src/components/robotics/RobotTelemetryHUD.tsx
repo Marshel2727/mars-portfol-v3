@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 
 import { useRobotStage } from "@/components/robotics/RobotArmStage";
@@ -29,6 +30,7 @@ function formatTcpCompact(tcpMm: [number, number, number]): string {
 
 export default function RobotTelemetryHUD() {
   const pathname = usePathname();
+  const isHome = pathname === "/";
   const {
     telemetry,
     mode,
@@ -38,6 +40,36 @@ export default function RobotTelemetryHUD() {
     is3DEnabled,
     forceEnable3D,
   } = useRobotStage();
+
+  const [scrolledPastHero, setScrolledPastHero] = useState(false);
+
+  useEffect(() => {
+    if (!isHome) return;
+
+    let rafId = 0;
+    const syncVisibility = () => {
+      rafId = 0;
+      const threshold =
+        window.innerWidth <= 767 ? 320 : Math.round(window.innerHeight * 0.55);
+      const next = window.scrollY >= threshold;
+      setScrolledPastHero((prev) => (prev === next ? prev : next));
+    };
+
+    const onScrollOrResize = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(syncVisibility);
+    };
+
+    rafId = window.requestAnimationFrame(syncVisibility);
+    window.addEventListener("scroll", onScrollOrResize, { passive: true });
+    window.addEventListener("resize", onScrollOrResize, { passive: true });
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", onScrollOrResize);
+      window.removeEventListener("resize", onScrollOrResize);
+    };
+  }, [isHome]);
 
   if (isHiddenPath(pathname) || mode === "workcell") {
     return null;
@@ -59,6 +91,7 @@ export default function RobotTelemetryHUD() {
     return (
       <aside
         className="robot-hud-dock"
+        data-visible="true"
         aria-label="Status kalibrasi lengan robot 3D"
         role="status"
         aria-live="polite"
@@ -81,9 +114,13 @@ export default function RobotTelemetryHUD() {
     );
   }
 
+  const isVisible = !isHome || scrolledPastHero;
+
   return (
     <aside
       className="robot-hud-dock"
+      data-visible={isVisible ? "true" : "false"}
+      aria-hidden={!isVisible}
       aria-label="Telemetri langsung Robot ARM v1"
     >
       <div className="robot-telemetry-pill">
@@ -117,6 +154,7 @@ export default function RobotTelemetryHUD() {
             type="button"
             className="robot-hud-icon-btn"
             onClick={toggleAudio}
+            tabIndex={isVisible ? 0 : -1}
             aria-pressed={!audioMuted}
             aria-label={audioMuted ? "Aktifkan suara servo" : "Bisukan suara servo"}
             title={audioMuted ? "Unmute servo synth audio" : "Mute servo synth audio"}
@@ -140,6 +178,7 @@ export default function RobotTelemetryHUD() {
             type="button"
             className="robot-hud-lab-btn"
             onClick={handleOpenLab}
+            tabIndex={isVisible ? 0 : -1}
           >
             <span>Open 3D Lab</span>
             <span aria-hidden="true">↗</span>

@@ -29,9 +29,9 @@ export const SECTION_ORDER: readonly RobotSectionId[] = [
   'contact',
 ] as const;
 
-/** Folded starting pose for the 700 ms boot unfold animation into Hero */
+/** Compact crouched standby pose for the 700 ms boot unfold animation into Hero (r=150mm, z=141mm) */
 export const BOOT_FOLDED_POSE: JointPoseDeg = {
-  qDeg: [0, -45, -55, 22],
+  qDeg: [12, -32, 26, 30],
   alphaDeg: ALPHA_CLAMP_DEG,
 };
 
@@ -65,50 +65,50 @@ export const SECTION_KEYFRAMES: Record<RobotSectionId, SectionKeyframe> = {
   hero: {
     id: 'hero',
     index: 0,
-    pose: { qDeg: [18, -14, -22, 28], alphaDeg: 44 },
-    desktop: { position: [0.36, 0.27, 0.48], lookAt: [-0.13, 0.125, 0.05], fov: 38 },
-    mobile: { position: [0.52, 0.32, 0.72], lookAt: [0.02, -0.02, 0.0], fov: 42 },
+    pose: { qDeg: [18, -20, -10, 32], alphaDeg: 42 },
+    desktop: { position: [0.40, 0.30, 0.72], lookAt: [-0.145, 0.095, 0.02], fov: 34 },
+    mobile: { position: [0.44, 0.35, 1.40], lookAt: [0.045, -0.132, 0.0], fov: 36 },
     accentHex: '#0e5655',
   },
   metrics: {
     id: 'metrics',
     index: 1,
-    pose: { qDeg: [32, -22, -8, 18], alphaDeg: 28 },
-    desktop: { position: [0.42, 0.32, 0.46], lookAt: [-0.12, 0.12, 0.04], fov: 38 },
-    mobile: { position: [0.46, 0.32, 0.64], lookAt: [0.0, 0.04, 0.0], fov: 42 },
+    pose: { qDeg: [26, -24, -4, 26], alphaDeg: 34 },
+    desktop: { position: [0.44, 0.38, 0.74], lookAt: [-0.115, 0.105, 0.02], fov: 34 },
+    mobile: { position: [0.44, 0.36, 1.24], lookAt: [0.04, -0.02, 0.0], fov: 36 },
     accentHex: '#71c9c2',
   },
   projects: {
     id: 'projects',
     index: 2,
-    pose: { qDeg: [-26, -8, -34, 36], alphaDeg: ALPHA_OPEN_DEG },
-    desktop: { position: [-0.42, 0.26, 0.52], lookAt: [0.19, 0.13, 0.12], fov: 38 },
-    mobile: { position: [-0.36, 0.26, 0.56], lookAt: [0.0, 0.12, 0.0], fov: 42 },
+    pose: { qDeg: [-18, -18, -14, 34], alphaDeg: 48 },
+    desktop: { position: [-0.26, 0.32, 1.02], lookAt: [0.41, 0.105, 0.04], fov: 34 },
+    mobile: { position: [-0.34, 0.32, 1.20], lookAt: [0.04, 0.09, 0.0], fov: 36 },
     accentHex: '#d95836',
   },
   profile: {
     id: 'profile',
     index: 3,
-    pose: { qDeg: [0, -18, -28, 16], alphaDeg: 36 },
-    desktop: { position: [0.42, 0.28, 0.52], lookAt: [0.0, 0.13, 0.0], fov: 38 },
-    mobile: { position: [0.36, 0.27, 0.54], lookAt: [0.0, 0.14, 0.0], fov: 42 },
+    pose: { qDeg: [6, -22, -12, 28], alphaDeg: 38 },
+    desktop: { position: [0.32, 0.36, 0.98], lookAt: [0.03, 0.11, 0.0], fov: 34 },
+    mobile: { position: [0.36, 0.34, 1.18], lookAt: [0.03, 0.09, 0.0], fov: 36 },
     accentHex: '#2461d9',
   },
   workflow: {
     id: 'workflow',
     index: 4,
-    pose: { qDeg: [-45, -10, -40, 35], alphaDeg: ALPHA_OPEN_DEG },
-    desktop: { position: [-0.38, 0.24, 0.48], lookAt: [0.17, 0.14, 0.11], fov: 37 },
-    mobile: { position: [-0.34, 0.24, 0.56], lookAt: [0.0, 0.12, 0.0], fov: 42 },
+    pose: { qDeg: [-24, -16, -18, 36], alphaDeg: 50 },
+    desktop: { position: [-0.26, 0.30, 0.96], lookAt: [0.35, 0.105, 0.04], fov: 34 },
+    mobile: { position: [-0.36, 0.30, 1.20], lookAt: [0.04, 0.09, 0.0], fov: 36 },
     accentHex: '#5ce1ff',
-    forceDarkLabLighting: true,
+    forceDarkLabLighting: false,
   },
   contact: {
     id: 'contact',
     index: 5,
-    pose: { qDeg: [12, -24, -16, 32], alphaDeg: ALPHA_OPEN_DEG },
-    desktop: { position: [0.28, 0.25, 0.46], lookAt: [0.08, 0.13, 0.0], fov: 38 },
-    mobile: { position: [0.26, 0.25, 0.5], lookAt: [0.0, 0.13, 0.0], fov: 42 },
+    pose: { qDeg: [-12, -22, -10, 32], alphaDeg: ALPHA_OPEN_DEG },
+    desktop: { position: [-0.22, 0.32, 0.96], lookAt: [0.34, 0.105, 0.03], fov: 34 },
+    mobile: { position: [0.32, 0.32, 1.18], lookAt: [0.04, 0.09, 0.0], fov: 36 },
     accentHex: '#4a6b51',
   },
 };
@@ -194,25 +194,25 @@ export const WORKFLOW_HOVER_POSES: Record<'1' | '2' | '3' | '4', HoverPosePreset
   '1': {
     key: 'workflow:1',
     label: '01 Analisis Kebutuhan',
-    pose: { qDeg: [-45, -10, -40, 35], alphaDeg: ALPHA_OPEN_DEG },
+    pose: { qDeg: [-28, -16, -20, 36], alphaDeg: ALPHA_OPEN_DEG },
     accentHex: '#5ce1ff',
   },
   '2': {
     key: 'workflow:2',
     label: '02 Desain Arsitektur',
-    pose: { qDeg: [-15, 12, -48, 22], alphaDeg: 35 },
+    pose: { qDeg: [-12, -8, -26, 28], alphaDeg: 36 },
     accentHex: '#4f86f7',
   },
   '3': {
     key: 'workflow:3',
     label: '03 Pengembangan Modular',
-    pose: { qDeg: [20, -26, -18, 42], alphaDeg: ALPHA_CLAMP_DEG },
+    pose: { qDeg: [14, -24, -12, 40], alphaDeg: ALPHA_CLAMP_DEG },
     accentHex: '#fa7014',
   },
   '4': {
     key: 'workflow:4',
     label: '04 Optimasi & Monitoring',
-    pose: { qDeg: [45, -14, -26, 10], alphaDeg: 48 },
+    pose: { qDeg: [32, -16, -18, 22], alphaDeg: 48 },
     accentHex: '#88bb91',
   },
 };
@@ -222,31 +222,31 @@ export const BRIEF_HOVER_POSES: Record<BriefPresetId | 'backend', HoverPosePrese
   web: {
     key: 'brief:web',
     label: 'Web Application',
-    pose: { qDeg: [22, -20, -22, 26], alphaDeg: ALPHA_OPEN_DEG },
+    pose: { qDeg: [-14, -20, -14, 30], alphaDeg: ALPHA_OPEN_DEG },
     accentHex: '#d96b1a',
   },
   iot: {
     key: 'brief:iot',
     label: 'IoT & Hardware System',
-    pose: { qDeg: [-18, -28, -12, 34], alphaDeg: ALPHA_CLAMP_DEG },
+    pose: { qDeg: [-20, -28, -10, 34], alphaDeg: ALPHA_CLAMP_DEG },
     accentHex: '#0e5655',
   },
   backend: {
     key: 'brief:backend',
     label: 'Backend API & Database',
-    pose: { qDeg: [34, -10, -38, 20], alphaDeg: 28 },
+    pose: { qDeg: [22, -14, -24, 24], alphaDeg: 28 },
     accentHex: '#4a6b51',
   },
   fullstack: {
     key: 'brief:fullstack',
     label: 'Full Stack End-to-End',
-    pose: { qDeg: [6, -18, -24, 34], alphaDeg: 44 },
+    pose: { qDeg: [-8, -18, -18, 34], alphaDeg: 44 },
     accentHex: '#2461d9',
   },
   consult: {
     key: 'brief:consult',
     label: 'Architecture & Consulting',
-    pose: { qDeg: [14, -22, -18, 30], alphaDeg: 48 },
+    pose: { qDeg: [-12, -22, -12, 30], alphaDeg: 48 },
     accentHex: '#d95836',
   },
 };
@@ -434,7 +434,7 @@ export function sampleEditorialKeyframe(
     camera: {
       position: lerpVec3(camA.position, camB.position, u),
       lookAt: lerpVec3(camA.lookAt, camB.lookAt, u),
-      fov: (camA.fov ?? 38) + ((camB.fov ?? 38) - (camA.fov ?? 38)) * u,
+      fov: (camA.fov ?? 34) + ((camB.fov ?? 34) - (camA.fov ?? 34)) * u,
     },
     activeSection: SECTION_ORDER[Math.round(p)],
     darkLabBlend: darkA + (darkB - darkA) * u,

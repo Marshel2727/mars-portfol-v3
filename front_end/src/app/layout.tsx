@@ -7,6 +7,12 @@ import { ThemeProvider } from "@/components/theme/ThemeProvider";
 import { THEME_COLORS, THEME_INIT_SCRIPT } from "@/lib/theme";
 import { siteUrl } from "@/lib/seo";
 import IntroGate from "@/components/intro/IntroGate";
+import {
+  RobotArmStageCanvas,
+  RobotStageProvider,
+} from "@/components/robotics/RobotArmStage";
+import RobotTelemetryHUD from "@/components/robotics/RobotTelemetryHUD";
+import WorkcellLabDrawer from "@/components/robotics/WorkcellLabDrawer";
 
 const newsreader = Newsreader({
   variable: "--font-newsreader",
@@ -95,7 +101,14 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col">
         <ThemeProvider>
           <RegisterSW />
-          <SWRProvider><IntroGate>{children}</IntroGate></SWRProvider>
+          <SWRProvider>
+            <RobotStageProvider>
+              <RobotArmStageCanvas />
+              <IntroGate>{children}</IntroGate>
+              <RobotTelemetryHUD />
+              <WorkcellLabDrawer />
+            </RobotStageProvider>
+          </SWRProvider>
         </ThemeProvider>
       </body>
     </html>

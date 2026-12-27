@@ -10,7 +10,8 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL \
     NEXT_PUBLIC_BASE_URL=$NEXT_PUBLIC_BASE_URL \
     BACKEND_INTERNAL_URL=$BACKEND_INTERNAL_URL \
     NEXT_TELEMETRY_DISABLED=1 \
-    HOSTNAME=0.0.0.0
+    HOSTNAME=0.0.0.0 \
+    PORT=3000
 
 # Install dependencies based on the preferred package manager
 COPY package.json package-lock.json* ./
@@ -22,8 +23,8 @@ COPY . .
 # Build the Next.js app
 RUN npm run build
 
-# Expose the port Next.js runs on
-EXPOSE 3000
+# Expose both local Docker Compose port (3000) and Cloud Run default port (8080)
+EXPOSE 3000 8080
 
-# Start the application
-CMD ["npm", "start", "--", "--hostname", "0.0.0.0", "--port", "3000"]
+# Honor Cloud Run's injected $PORT (defaults to 3000 for local Docker Compose)
+CMD ["sh", "-c", "exec npm start -- --hostname 0.0.0.0 --port ${PORT:-3000}"]

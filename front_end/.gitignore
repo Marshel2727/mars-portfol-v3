@@ -22,7 +22,12 @@
 
 # misc
 .DS_Store
+Thumbs.db
+Desktop.ini
 *.pem
+*.log
+.vscode/
+.idea/
 
 # debug
 npm-debug.log*

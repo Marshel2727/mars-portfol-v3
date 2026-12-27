@@ -1,6 +1,27 @@
-# Mars Portfolio v2
+# Mars Portfolio v3 — Interactive 3D Robotic Arm Web Portfolio
 
-Portfolio full-stack dengan Next.js, Flask, MySQL, Nginx, panel admin, dan konten publik yang dapat diedit.
+Portfolio full-stack dengan Next.js 16, React 19, Vanilla Three.js, Flask, MySQL, Nginx, panel admin CMS, dan pengalaman interaktif **Robot ARM v1** 3D real-time langsung di browser.
+
+## Fitur 3D Robotic Arm v1 & Workcell v2
+
+- **Robot ARM v1 (*Full Stealth Carbon × Burnished Titanium-Gold*)**: Model CAD SOLIDWORKS 2025 4-DOF + *J5 4-bar parallel gripper* (`240.2 KB` Draco + WebP GLB) dengan tekstur *3K diagonal twill carbon fiber* prosedural, aksen *brushed titanium-gold*, decal teknis, dan batas kinematika aman CAD (`J3 ∈ [-65°, +45°]`).
+- **Hybrid Dual-Mode Stage (Single WebGL Context)**:
+  - **Mode A — Editorial Scroll Stage**: Lengan robot menyatu di zona aman editorial Light (`#f3f0e8`) dan Dark (`#101614`), merespons scroll 6 section, hover proyek/kapabilitas, pointer-follow IK, serta telemetri langsung `J1–J5` & `TCP`.
+  - **Mode B — Workcell v2 (360° Enclosed Robotics Lab)**: Ruang lab 360° bebas celah (`565.6 KB` lazy-loaded Draco + WebP GLB) lengkap dengan HMI Console, 6V PSU OLED, ESP32-S3 + PCA9685 devboard, E-Stop, 5 kartrid portofolio dengan pick-and-place 12-tahap + *Instant Mode*, hologram GLSL *scanline* + 3 ring + 3 laser inspeksi, dan pencahayaan dinamis tersinkron.
+- **50 Hz Genesis PPO AI Playground**: Inferensi kebijakan RL PPO (`MLP 21→256→128→64→4 ELU`, akurasi `84.0% < 5 mm`) dan mode *Analytical 4-DOF IK* langsung di browser dengan slider target `X/Y/Z` dan pembacaan *live Euclidean error*.
+- **Arsitektur & Aturan Proyek**: Lihat spesifikasi lengkap di [`docs/DESIGN.md`](docs/DESIGN.md) dan panduan kontribusi/commit di [`GEMINI.md`](GEMINI.md).
+
+## Deploy Frontend ke Cloud Run / Antigravity Remote Agents
+
+Folder `front_end/` dilengkapi `front_end/Dockerfile` multi-stage (Next.js standalone) yang mendukung variabel environment `$PORT` (default `3000`) untuk deployment langsung ke **Google Cloud Run** maupun preview **Antigravity Remote Agents**:
+
+```bash
+cd front_end
+docker build -t mars-portfol-v3-web .
+docker run -p 8080:8080 -e PORT=8080 mars-portfol-v3-web
+```
+
+Saat backend belum aktif di lingkungan preview, halaman publik tetap tampil normal menggunakan fallback SSR dan snapshot konten bawaan.
 
 ## Deploy dengan Docker Compose
 

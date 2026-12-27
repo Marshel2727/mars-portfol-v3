@@ -1,8 +1,10 @@
 # ========================
 # Sensitive / Secret Files
 # ========================
-/.env
-/.env.local
+.env
+.env.local
+.env.*.local
+!.env.example
 /.test-venv/
 back_end/instance/
 back_end/.env
@@ -26,7 +28,9 @@ back_end/**/*.pyo
 # ========================
 # Node.js - Frontend
 # ========================
+node_modules/
 front_end/node_modules/
+.next/
 front_end/.next/
 front_end/out/
 front_end/build/
@@ -37,17 +41,25 @@ front_end/.yarn/*
 !front_end/.yarn/plugins
 !front_end/.yarn/releases
 !front_end/.yarn/versions
+*.log
 front_end/npm-debug.log*
 front_end/yarn-debug.log*
 front_end/yarn-error.log*
 front_end/.pnpm-debug.log*
+tsconfig.tsbuildinfo
 front_end/*.tsbuildinfo
 front_end/next-env.d.ts
 
 # ========================
-# Misc
+# OS & Editor Junk
 # ========================
 .DS_Store
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+.vscode/
+.idea/
 *.pem
 
 .vercel

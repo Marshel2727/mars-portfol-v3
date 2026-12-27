@@ -6,10 +6,10 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import useSWR from "swr";
 
-import NetworkBackground from "./NetworkBackground";
 import ResumeModal from "./ResumeModal";
 import SocialLinks from "./SocialLinks";
 import { SiteContentProvider, useSiteContent } from "./SiteContentProvider";
+import { useRobotStage } from "@/components/robotics/RobotArmStage";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
 import { REPLAY_INTRO_EVENT } from "@/components/intro/IntroGate";
 import { getImageUrl } from "@/lib/utils";
@@ -51,12 +51,20 @@ function ScrollProgressBar() {
 export function PublicNavbar() {
   const content = useSiteContent();
   const { data: profile } = useSWR("/about/", getAboutProfile);
+  const { openWorkcell, is3DEnabled, forceEnable3D } = useRobotStage();
   const pathname = usePathname();
   const [isOpen, setIsOpen] = useState(false);
   const [isResumeOpen, setIsResumeOpen] = useState(false);
 
   const isActive = (href: string) =>
     href === "/" ? pathname === "/" : pathname.startsWith(href);
+
+  const handleOpen3DLab = () => {
+    if (!is3DEnabled) {
+      forceEnable3D();
+    }
+    openWorkcell();
+  };
 
   return (
     <header className="site-header">
@@ -89,6 +97,29 @@ export function PublicNavbar() {
               </Link>
             ))}
           </nav>
+
+          <button
+            type="button"
+            className="navbar-lab-btn navbar-lab-btn--desktop"
+            onClick={handleOpen3DLab}
+            aria-label="Buka 3D Robot ARM Workcell dan AI Lab"
+          >
+            <svg
+              className="navbar-lab-btn__icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12 2 3.5 6.8v10.4L12 22l8.5-4.8V6.8L12 2Z" />
+              <path d="M12 22V12" />
+              <path d="m20.5 6.8-8.5 5.2-8.5-5.2" />
+            </svg>
+            <span>3D Lab</span>
+          </button>
 
           <button
             type="button"
@@ -136,6 +167,30 @@ export function PublicNavbar() {
             {link.label}
           </Link>
         ))}
+        <button
+          type="button"
+          className="navbar-lab-btn navbar-lab-btn--mobile"
+          onClick={() => {
+            setIsOpen(false);
+            handleOpen3DLab();
+          }}
+        >
+          <svg
+            className="navbar-lab-btn__icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M12 2 3.5 6.8v10.4L12 22l8.5-4.8V6.8L12 2Z" />
+            <path d="M12 22V12" />
+            <path d="m20.5 6.8-8.5 5.2-8.5-5.2" />
+          </svg>
+          <span>3D Lab // Workcell &amp; AI</span>
+        </button>
         <button
           type="button"
           className="navbar-resume-btn navbar-resume-btn--mobile"
@@ -215,12 +270,32 @@ function ProjectVisual({ project }: { project: Project }) {
 
 export function ProjectCard({ project }: { project: Project }) {
   const content = useSiteContent();
+  const { setHoverPose, openWorkcell, is3DEnabled, forceEnable3D } = useRobotStage();
   const year = project.created_at
     ? new Date(project.created_at).getFullYear()
     : new Date().getFullYear();
 
+  const isRobotProject = /robot/i.test(project.title) || /robot/i.test(project.category || "");
+  const poseKey = isRobotProject
+    ? "project:robot-arm-v1"
+    : `project:${project.category || project.title}`;
+
+  const handleInspect3D = () => {
+    if (!is3DEnabled) {
+      forceEnable3D();
+    }
+    openWorkcell(isRobotProject ? "robot" : "projects");
+  };
+
   return (
-    <article className="project-card">
+    <article
+      className="project-card"
+      onMouseEnter={() => setHoverPose(poseKey)}
+      onMouseLeave={() => setHoverPose(null)}
+      onFocus={() => setHoverPose(poseKey)}
+      onBlur={() => setHoverPose(null)}
+    >
+      <span className="project-card__reticle" aria-hidden="true" />
       <Link className="project-card__visual" href={`/projects/${project.id}`} tabIndex={-1} aria-hidden="true">
         <ProjectVisual project={project} />
       </Link>
@@ -233,9 +308,19 @@ export function ProjectCard({ project }: { project: Project }) {
       <TechTags tags={project.tech_tags || []} maxVisible={3} />
       <div className="project-card__footer">
         <span className="project-card__meta">{year} / {project.category || "PROJECT"}</span>
-        <Link className="button button--secondary" href={`/projects/${project.id}`}>
-          {content.projects.card_action_label}
-        </Link>
+        <div className="project-card__actions">
+          <button
+            type="button"
+            className="project-card__inspect-btn"
+            onClick={handleInspect3D}
+            aria-label={`Inspect ${project.title} in 3D Workcell`}
+          >
+            Inspect in 3D
+          </button>
+          <Link className="button button--secondary" href={`/projects/${project.id}`}>
+            {content.projects.card_action_label}
+          </Link>
+        </div>
       </div>
     </article>
   );
@@ -280,8 +365,7 @@ export function FeedbackState({
 export function EditorialPage({ children }: { children: React.ReactNode }) {
   return (
     <SiteContentProvider>
-      <div className="editorial-page" style={{ position: "relative", isolation: "isolate" }}>
-        <NetworkBackground />
+      <div className="editorial-page">
         <PublicNavbar />
         {children}
         <PublicFooter />

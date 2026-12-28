@@ -5793,22 +5793,28 @@ body { overflow-x: clip; }
   }
 
   .workcell-dock {
-    bottom: 8px;
+    bottom: max(8px, env(safe-area-inset-bottom));
     left: 8px;
     right: 8px;
     transform: none;
     max-width: none;
-    border-radius: 12px;
-    padding: 5px;
+    justify-content: space-between;
+    gap: 2px;
+    border-radius: 999px;
+    padding: 4px;
   }
 
   .workcell-dock__btn {
+    flex: 1 1 auto;
+    justify-content: center;
     height: 34px;
-    padding: 0 10px;
-    font-size: 11px;
+    padding: 0 7px;
+    font-size: 10px;
+    letter-spacing: 0;
   }
 
-  .workcell-dock__kbd {
+  .workcell-dock__kbd,
+  .workcell-dock__code {
     display: none;
   }
 }
@@ -5818,8 +5824,217 @@ body { overflow-x: clip; }
   .robot-calib-pill__bar,
   .project-card__reticle,
   .workflow-split-stage .process-step,
-  .workcell-project-item {
+  .workcell-project-item,
+  .workcell-splash,
+  .workcell-splash__bar,
+  .workcell-splash__logo-ring {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* ==========================================================================
+   3D WORKCELL PRIMARY HOMEPAGE & RENDER-GATED SPLASH PRELOADER
+   ========================================================================== */
+
+.workcell-home-backdrop {
+  position: relative;
+  min-height: 100svh;
+  width: 100%;
+  background: #0b100f;
+}
+
+.workcell-home-noscript {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 64px 24px;
+  color: #f3f0e8;
+  font-family: var(--font-body);
+  line-height: 1.6;
+}
+
+.workcell-home-noscript a {
+  color: #71c9c2;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.workcell-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: #0b100f;
+  color: #f3f0e8;
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 550ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 550ms cubic-bezier(0.22, 1, 0.36, 1);
+  overflow: hidden;
+}
+
+.workcell-splash[data-phase="closing"] {
+  opacity: 0;
+  transform: scale(1.03);
+  pointer-events: none;
+}
+
+.workcell-splash__grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(113, 201, 194, 0.055) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(113, 201, 194, 0.055) 1px, transparent 1px);
+  background-size: 40px 40px;
+  -webkit-mask-image: radial-gradient(ellipse 68% 64% at 50% 50%, #000 35%, transparent 100%);
+  mask-image: radial-gradient(ellipse 68% 64% at 50% 50%, #000 35%, transparent 100%);
+}
+
+.workcell-splash__glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 46% 42%, rgba(113, 201, 194, 0.14), transparent 44%),
+    radial-gradient(circle at 56% 58%, rgba(207, 160, 70, 0.12), transparent 42%);
+}
+
+.workcell-splash__card {
+  position: relative;
+  z-index: 1;
+  width: min(360px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  text-align: center;
+}
+
+.workcell-splash__logo-ring {
+  position: relative;
+  width: 124px;
+  height: 124px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(circle at 50% 40%, rgba(31, 37, 46, 0.92), rgba(11, 16, 15, 0.96));
+  border: 1px solid rgba(207, 160, 70, 0.36);
+  box-shadow:
+    0 0 0 8px rgba(113, 201, 194, 0.05),
+    0 18px 44px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.workcell-splash__logo-ring::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  border-top-color: rgba(113, 201, 194, 0.62);
+  border-right-color: rgba(207, 160, 70, 0.45);
+  animation: workcell-splash-spin 4.2s linear infinite;
+}
+
+@keyframes workcell-splash-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.workcell-splash__logo {
+  width: 88px;
+  height: 88px;
+  object-fit: contain;
+  display: block;
+}
+
+.workcell-splash__meta {
+  display: grid;
+  gap: 6px;
+}
+
+.workcell-splash__eyebrow {
+  margin: 0;
+  font-family: var(--font-mono-editorial);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: #cfa046;
+  text-transform: uppercase;
+}
+
+.workcell-splash__status {
+  margin: 0;
+  font-family: var(--font-mono-editorial);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #d7deda;
+  min-height: 18px;
+}
+
+.workcell-splash__progress {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.workcell-splash__track {
+  position: relative;
+  height: 2px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(243, 240, 232, 0.14);
+  overflow: hidden;
+}
+
+.workcell-splash__bar {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #71c9c2 0%, #cfa046 100%);
+  box-shadow: 0 0 12px rgba(113, 201, 194, 0.45);
+  transition: width 180ms ease-out;
+}
+
+.workcell-splash__pct {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #71c9c2;
+  min-width: 34px;
+  text-align: right;
+}
+
+.workcell-splash__escape {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(243, 240, 232, 0.22);
+  background: rgba(255, 255, 255, 0.05);
+  color: #d7deda;
+  font-family: var(--font-mono-editorial);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  transition: border-color 160ms ease, color 160ms ease, background 160ms ease;
+}
+
+.workcell-splash__escape:hover {
+  border-color: #71c9c2;
+  color: #f3f0e8;
+  background: rgba(113, 201, 194, 0.12);
 }

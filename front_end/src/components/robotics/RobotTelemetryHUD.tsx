@@ -30,7 +30,7 @@ function formatTcpCompact(tcpMm: [number, number, number]): string {
 
 export default function RobotTelemetryHUD() {
   const pathname = usePathname();
-  const isHome = pathname === "/";
+  const isClassicHome = pathname === "/classic";
   const {
     telemetry,
     mode,
@@ -44,7 +44,7 @@ export default function RobotTelemetryHUD() {
   const [scrolledPastHero, setScrolledPastHero] = useState(false);
 
   useEffect(() => {
-    if (!isHome) return;
+    if (!isClassicHome) return;
 
     let rafId = 0;
     const syncVisibility = () => {
@@ -69,9 +69,9 @@ export default function RobotTelemetryHUD() {
       window.removeEventListener("scroll", onScrollOrResize);
       window.removeEventListener("resize", onScrollOrResize);
     };
-  }, [isHome]);
+  }, [isClassicHome]);
 
-  if (isHiddenPath(pathname) || mode === "workcell") {
+  if (isHiddenPath(pathname) || pathname === "/" || mode === "workcell") {
     return null;
   }
 
@@ -114,7 +114,7 @@ export default function RobotTelemetryHUD() {
     );
   }
 
-  const isVisible = !isHome || scrolledPastHero;
+  const isVisible = !isClassicHome || scrolledPastHero;
 
   return (
     <aside

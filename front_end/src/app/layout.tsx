@@ -6,7 +6,7 @@ import SWRProvider from "../components/SWRProvider";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
 import { THEME_COLORS, THEME_INIT_SCRIPT } from "@/lib/theme";
 import { siteUrl } from "@/lib/seo";
-import IntroGate from "@/components/intro/IntroGate";
+import WorkcellSplashScreen from "@/components/intro/WorkcellSplashScreen";
 import {
   RobotArmStageCanvas,
   RobotStageProvider,
@@ -104,9 +104,10 @@ export default function RootLayout({
           <SWRProvider>
             <RobotStageProvider>
               <RobotArmStageCanvas />
-              <IntroGate>{children}</IntroGate>
+              {children}
               <RobotTelemetryHUD />
               <WorkcellLabDrawer />
+              <WorkcellSplashScreen />
             </RobotStageProvider>
           </SWRProvider>
         </ThemeProvider>

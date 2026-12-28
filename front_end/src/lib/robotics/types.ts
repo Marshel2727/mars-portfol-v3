@@ -8,6 +8,8 @@ export type RobotSectionId =
 
 export type RobotStageMode = 'editorial' | 'workcell';
 
+export type WorkcellLoadStage = 'idle' | 'robot' | 'workcell' | 'compile' | 'ready';
+
 export type WorkcellModuleId =
   | 'about'
   | 'robot'
@@ -76,8 +78,10 @@ export interface TelemetrySnapshot {
   aiTargetMm: Vec3Tuple;
   aiErrorMm: number;
   loadProgress: number;
+  loadStage: WorkcellLoadStage;
   isReady: boolean;
   workcellLoaded: boolean;
+  workcellReadyToEnter: boolean;
   fps: number;
   tier: RobotTier;
 }
@@ -122,8 +126,10 @@ export const DEFAULT_TELEMETRY_SNAPSHOT: TelemetrySnapshot = {
   aiTargetMm: [...DEFAULT_AI_TARGET_MM],
   aiErrorMm: 0,
   loadProgress: 0,
+  loadStage: 'idle',
   isReady: false,
   workcellLoaded: false,
+  workcellReadyToEnter: false,
   fps: 60,
   tier: 'tier1',
 };

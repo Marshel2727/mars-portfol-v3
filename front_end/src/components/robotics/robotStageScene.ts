@@ -50,6 +50,7 @@ import {
   type RobotTier,
   type TelemetrySnapshot,
   type Vec3Tuple,
+  type WorkcellLoadStage,
   type WorkcellModuleId,
 } from '@/lib/robotics/types';
 
@@ -65,6 +66,7 @@ export interface RobotStageCallbacks {
 export interface RobotStageInitOptions {
   container: HTMLDivElement;
   initialTheme: Theme;
+  initialMode?: RobotStageMode;
   tier: RobotTier;
   routeVariant: StageRouteVariant;
   reducedMotion: boolean;
@@ -728,9 +730,16 @@ export class RobotStageSceneController {
   private dampedPointerY = 0;
   private isFinePointer = true;
 
-  // Boot unfold
+  // Boot unfold & real render-gated loading pipeline
   private isReady = false;
   private loadProgress = 0;
+  private loadStage: WorkcellLoadStage = 'idle';
+  private robotProgress = 0;
+  private workcellProgress = 0;
+  private lastEmittedLoadProgress = -1;
+  private workcellCompiled = false;
+  private workcellReadyToEnter = false;
+  private readyFrameCount = 0;
   private bootElapsed = 0;
   private bootActive = false;
 
@@ -794,8 +803,11 @@ export class RobotStageSceneController {
     this.routeVariant = options.routeVariant;
     this.reducedMotion = options.reducedMotion;
     this.theme = options.initialTheme;
+    this.mode = options.initialMode ?? 'editorial';
     this.isFinePointer =
       typeof window !== 'undefined' ? window.matchMedia('(pointer: fine)').matches : true;
+
+    const initPal = this.mode === 'workcell' ? THEME_PALETTES.darkLab : THEME_PALETTES[this.theme];
 
     WORKCELL_MODULE_IDS.forEach((id, idx) => {
       this.baseSlotY.set(id, -0.224 + idx * WORKCELL_BOX_SPACING);
@@ -809,7 +821,7 @@ export class RobotStageSceneController {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = THEME_PALETTES[this.theme].exposure;
+    this.renderer.toneMappingExposure = initPal.exposure;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.setClearColor(0x000000, 0);
@@ -849,10 +861,10 @@ export class RobotStageSceneController {
     this.envRenderTarget = this.pmrem.fromScene(room, 0.04);
     room.dispose();
     this.scene.environment = this.envRenderTarget.texture;
-    this.scene.environmentIntensity = THEME_PALETTES[this.theme].envIntensity;
+    this.scene.environmentIntensity = initPal.envIntensity;
 
     // 4. Dual-Theme Studio Lighting Rig
-    const pal = THEME_PALETTES[this.theme];
+    const pal = initPal;
     this.currentPalette = this.clonePalette(pal);
 
     this.hemiLight = new THREE.HemisphereLight(pal.hemiSky, pal.hemiGround, pal.hemiIntensity);
@@ -1095,17 +1107,33 @@ export class RobotStageSceneController {
     this.resizeObserver.observe(this.container);
     this.handleResize();
 
-    const initialHeroCam =
-      this.viewportWidth < MOBILE_BREAKPOINT
-        ? SECTION_KEYFRAMES.hero.mobile
-        : SECTION_KEYFRAMES.hero.desktop;
-    this.camera.position.set(...initialHeroCam.position);
-    this.currentLookAt.set(...initialHeroCam.lookAt);
-    this.targetCamPos.set(...initialHeroCam.position);
-    this.targetCamLook.set(...initialHeroCam.lookAt);
-    this.camera.fov = initialHeroCam.fov ?? 34;
-    this.camera.updateProjectionMatrix();
-    this.camera.lookAt(this.currentLookAt);
+    if (this.mode === 'workcell') {
+      this.bootActive = false;
+      const isMobile = this.viewportWidth < MOBILE_BREAKPOINT;
+      const startPos = isMobile ? WORKCELL_CAM_HERO_MOBILE_POS : WORKCELL_CAM_HERO_DESKTOP_POS;
+      const startLook = isMobile ? WORKCELL_CAM_HERO_MOBILE_LOOK : WORKCELL_CAM_HERO_DESKTOP_LOOK;
+      this.camera.position.copy(startPos);
+      this.currentLookAt.copy(startLook);
+      this.targetCamPos.copy(startPos);
+      this.targetCamLook.copy(startLook);
+      this.controls.target.copy(startLook);
+      this.camera.fov = 37;
+      this.camera.updateProjectionMatrix();
+      this.camera.lookAt(this.currentLookAt);
+      this.controls.update();
+    } else {
+      const initialHeroCam =
+        this.viewportWidth < MOBILE_BREAKPOINT
+          ? SECTION_KEYFRAMES.hero.mobile
+          : SECTION_KEYFRAMES.hero.desktop;
+      this.camera.position.set(...initialHeroCam.position);
+      this.currentLookAt.set(...initialHeroCam.lookAt);
+      this.targetCamPos.set(...initialHeroCam.position);
+      this.targetCamLook.set(...initialHeroCam.lookAt);
+      this.camera.fov = initialHeroCam.fov ?? 34;
+      this.camera.updateProjectionMatrix();
+      this.camera.lookAt(this.currentLookAt);
+    }
 
     window.addEventListener('pointermove', this.onWindowPointerMove, { passive: true });
     window.addEventListener('blur', this.onPointerReset);
@@ -1119,11 +1147,18 @@ export class RobotStageSceneController {
     this.syncVisibilityForState();
     this.updateLatticeGeometry(0);
 
-    if (this.routeVariant === 'editorial') {
+    if (this.mode === 'workcell') {
+      this.loadStage = 'robot';
+      this.emitTelemetry();
+      void Promise.all([this.ensureRobotLoaded(), this.ensureWorkcellLoaded()]);
+    } else if (this.routeVariant === 'editorial') {
+      this.loadStage = 'robot';
       void this.ensureRobotLoaded();
     } else {
       this.isReady = true;
+      this.robotProgress = 1;
       this.loadProgress = 1;
+      this.loadStage = 'ready';
       this.emitTelemetry();
     }
 
@@ -1299,12 +1334,83 @@ export class RobotStageSceneController {
     }
   }
 
+  private syncLoadProgress(forceEmit = false): void {
+    const prevStage = this.loadStage;
+    const trackingWorkcell =
+      this.mode === 'workcell' || this.workcellLoadingPromise !== null || this.workcellLoaded;
+
+    if (trackingWorkcell) {
+      if (this.workcellReadyToEnter) {
+        this.loadStage = 'ready';
+        this.loadProgress = 1;
+      } else if (this.workcellCompiled) {
+        this.loadStage = 'compile';
+        this.loadProgress = 0.95;
+      } else {
+        const weighted = clamp(this.robotProgress * 0.35 + this.workcellProgress * 0.5, 0, 0.85);
+        this.loadProgress = Math.max(this.loadProgress, weighted);
+        if (!this.robotRoot && this.robotProgress < 0.95) {
+          this.loadStage = 'robot';
+        } else {
+          this.loadStage = 'workcell';
+        }
+      }
+    } else {
+      this.loadProgress = this.robotProgress;
+      this.loadStage = this.isReady ? 'ready' : 'robot';
+    }
+
+    const stageChanged = this.loadStage !== prevStage;
+    if (
+      forceEmit ||
+      stageChanged ||
+      Math.abs(this.loadProgress - this.lastEmittedLoadProgress) >= 0.04
+    ) {
+      this.lastEmittedLoadProgress = this.loadProgress;
+      this.emitTelemetry();
+    }
+  }
+
+  private maybeFinalizeWorkcellCompile(): void {
+    if (
+      this.disposed ||
+      this.mode !== 'workcell' ||
+      this.workcellCompiled ||
+      !this.robotRoot ||
+      !this.workcellRoot ||
+      !this.isReady ||
+      !this.workcellLoaded
+    ) {
+      return;
+    }
+
+    this.syncVisibilityForState();
+    if (this.rig) {
+      applyRobotPoseToNodes(this.rig, this.currentQ, this.currentAlpha);
+    }
+
+    this.loadStage = 'compile';
+    this.loadProgress = 0.95;
+    this.lastEmittedLoadProgress = 0.95;
+    this.emitTelemetry();
+
+    try {
+      this.renderer.compile(this.scene, this.camera);
+    } catch {
+      // Non-fatal fallback: WebGL driver compiles lazily on the next render call.
+    }
+
+    this.workcellCompiled = true;
+    this.readyFrameCount = 0;
+    this.emitTelemetry();
+  }
+
   public async ensureRobotLoaded(): Promise<void> {
     if (this.robotRoot) return;
     if (this.robotLoadingPromise) return this.robotLoadingPromise;
 
-    this.loadProgress = 0.05;
-    this.emitTelemetry();
+    this.robotProgress = Math.max(this.robotProgress, 0.05);
+    this.syncLoadProgress(true);
 
     this.robotLoadingPromise = new Promise<void>((resolve) => {
       this.gltfLoader.load(
@@ -1372,20 +1478,21 @@ export class RobotStageSceneController {
             applyRobotPoseToNodes(this.rig, this.currentQ, this.currentAlpha);
           }
 
-          this.loadProgress = 1;
+          this.robotProgress = 1;
           this.isReady = true;
           this.syncVisibilityForState();
-          this.emitTelemetry();
+          this.syncLoadProgress(true);
+          this.maybeFinalizeWorkcellCompile();
           resolve();
         },
         (evt) => {
           if (this.disposed) return;
           if (evt.total > 0) {
-            this.loadProgress = clamp((evt.loaded / evt.total) * 0.95, 0.05, 0.95);
+            this.robotProgress = clamp((evt.loaded / evt.total) * 0.95, 0.05, 0.95);
           } else {
-            this.loadProgress = Math.min(0.9, this.loadProgress + 0.12);
+            this.robotProgress = Math.min(0.9, this.robotProgress + 0.12);
           }
-          this.emitTelemetry();
+          this.syncLoadProgress(false);
         },
         () => {
           this.robotLoadingPromise = null;
@@ -1408,6 +1515,9 @@ export class RobotStageSceneController {
   public async ensureWorkcellLoaded(): Promise<void> {
     if (this.workcellLoaded && this.workcellRoot) return;
     if (this.workcellLoadingPromise) return this.workcellLoadingPromise;
+
+    this.workcellProgress = Math.max(this.workcellProgress, 0.04);
+    this.syncLoadProgress(true);
 
     this.workcellLoadingPromise = new Promise<void>((resolve) => {
       this.gltfLoader.load(
@@ -1587,12 +1697,22 @@ export class RobotStageSceneController {
             gltf.scene.getObjectByName('Robot_Pedestal_LED')
           );
 
+          this.workcellProgress = 1;
           this.workcellLoaded = true;
           this.syncVisibilityForState();
-          this.emitTelemetry();
+          this.syncLoadProgress(true);
+          this.maybeFinalizeWorkcellCompile();
           resolve();
         },
-        undefined,
+        (evt) => {
+          if (this.disposed) return;
+          if (evt.total > 0) {
+            this.workcellProgress = clamp((evt.loaded / evt.total) * 0.95, 0.05, 0.95);
+          } else {
+            this.workcellProgress = Math.min(0.9, this.workcellProgress + 0.1);
+          }
+          this.syncLoadProgress(false);
+        },
         () => {
           this.workcellLoadingPromise = null;
           resolve();
@@ -1684,7 +1804,6 @@ export class RobotStageSceneController {
 
     if (mode === 'workcell') {
       this.bootActive = false;
-      void Promise.all([this.ensureRobotLoaded(), this.ensureWorkcellLoaded()]);
       const isMobile = this.viewportWidth < MOBILE_BREAKPOINT;
       const startPos = isMobile ? WORKCELL_CAM_HERO_MOBILE_POS : WORKCELL_CAM_HERO_DESKTOP_POS;
       const startLook = isMobile ? WORKCELL_CAM_HERO_MOBILE_LOOK : WORKCELL_CAM_HERO_DESKTOP_LOOK;
@@ -1699,6 +1818,22 @@ export class RobotStageSceneController {
         void this.ensureAiLoaded();
         this.aiPolicy.syncState(this.currentQ);
       }
+      this.syncVisibilityForState();
+      if (!this.workcellReadyToEnter) {
+        if (!this.robotRoot) {
+          this.isReady = false;
+          this.robotProgress = 0;
+        }
+        if (!this.workcellRoot) {
+          this.workcellLoaded = false;
+          this.workcellProgress = 0;
+        }
+        this.loadProgress = this.robotRoot ? 0.35 : 0;
+        this.syncLoadProgress(true);
+        void Promise.all([this.ensureRobotLoaded(), this.ensureWorkcellLoaded()]).then(() => {
+          this.maybeFinalizeWorkcellCompile();
+        });
+      }
     } else {
       this.activeModule = null;
       this.queuedModule = null;
@@ -1711,9 +1846,9 @@ export class RobotStageSceneController {
       );
       this.targetCamPos.set(...sampled.camera.position);
       this.targetCamLook.set(...sampled.camera.lookAt);
+      this.syncVisibilityForState();
     }
 
-    this.syncVisibilityForState();
     this.emitTelemetry();
   }
 
@@ -2734,8 +2869,10 @@ export class RobotStageSceneController {
       aiTargetMm: [...this.aiTargetMm],
       aiErrorMm: Number(this.aiErrorMm.toFixed(1)),
       loadProgress: this.loadProgress,
+      loadStage: this.loadStage,
       isReady: this.isReady,
       workcellLoaded: this.workcellLoaded,
+      workcellReadyToEnter: this.workcellReadyToEnter,
       fps: Math.round(this.fpsSmooth),
       tier: this.tier,
     };
@@ -2788,6 +2925,22 @@ export class RobotStageSceneController {
     } catch {
       this.stopLoop();
       return;
+    }
+
+    // Real render-gated Workcell readiness: require >= 2 rendered WebGL frames post-compile
+    if (
+      this.mode === 'workcell' &&
+      this.workcellCompiled &&
+      !this.workcellReadyToEnter
+    ) {
+      this.readyFrameCount += 1;
+      if (this.readyFrameCount >= 2) {
+        this.workcellReadyToEnter = true;
+        this.loadStage = 'ready';
+        this.loadProgress = 1;
+        this.lastEmittedLoadProgress = 1;
+        this.emitTelemetry();
+      }
     }
 
     // Throttled 12 Hz (~83 ms) telemetry callback outside React render loop

@@ -12,7 +12,6 @@ import {
 } from "react";
 import { usePathname } from "next/navigation";
 
-import { INTRO_DONE_EVENT, REPLAY_INTRO_EVENT } from "@/components/intro/IntroGate";
 import { useTheme } from "@/components/theme/ThemeProvider";
 import type { Theme } from "@/lib/theme";
 import { SECTION_ORDER } from "@/lib/robotics/choreography";
@@ -35,8 +34,6 @@ import type { RobotStageSceneController, StageRouteVariant } from "./robotStageS
 import RobotStaticFallback from "./RobotStaticFallback";
 
 type ConnectionInfo = { saveData?: boolean; effectiveType?: string };
-
-const INTRO_SEEN_KEY = "marshel:intro-seen";
 
 const isPrivatePath = (path: string | null): boolean => {
   if (!path) return false;
@@ -145,37 +142,45 @@ const RobotStageContext = createContext<InternalStageContextValue | null>(null);
 export function RobotStageProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const isPrivate = isPrivatePath(pathname);
-  const routeVariant: StageRouteVariant = pathname === "/" ? "editorial" : "ambient";
+  const isHomeWorkcell = pathname === "/";
+  const routeVariant: StageRouteVariant = pathname === "/classic" ? "editorial" : "ambient";
 
   const controllerRef = useRef<RobotStageSceneController | null>(null);
+  const prevPathnameRef = useRef<string | null>(pathname);
 
   const [tier, setTier] = useState<RobotTier>("tier1");
   const [reducedMotion, setReducedMotion] = useState(false);
   const [forced3D, setForced3D] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
 
-  const [modeState, setModeState] = useState<RobotStageMode>("editorial");
+  const [modeState, setModeState] = useState<RobotStageMode>(() =>
+    pathname === "/" ? "workcell" : "editorial"
+  );
   const [selectedModule, setSelectedModule] = useState<WorkcellModuleId | null>(null);
   const [audioMuted, setAudioMuted] = useState(true);
   const [instantMode, setInstantMode] = useState(false);
   const [aiActiveState, setAiActiveState] = useState(false);
   const [aiMode, setAiModeState] = useState<AiControlMode>("ppo");
   const [aiTargetMm, setAiTargetMmState] = useState<Vec3Tuple>([...DEFAULT_AI_TARGET_MM]);
-  const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(DEFAULT_TELEMETRY_SNAPSHOT);
+  const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(() => ({
+    ...DEFAULT_TELEMETRY_SNAPSHOT,
+    mode: pathname === "/" && !isPrivatePath(pathname) ? "workcell" : "editorial",
+  }));
 
-  const mode: RobotStageMode = isPrivate ? "editorial" : modeState;
-  const aiActive = isPrivate ? false : aiActiveState;
   const is3DEnabled = !isPrivate && !webglFailed && (tier !== "tier3" || forced3D);
+  const mode: RobotStageMode =
+    isPrivate || (!is3DEnabled && isHomeWorkcell) ? "editorial" : modeState;
+  const aiActive = isPrivate ? false : aiActiveState;
 
   const latestStateRef = useRef<SyncedStageState>({
-    mode: "editorial",
+    mode: pathname === "/" && !isPrivatePath(pathname) ? "workcell" : "editorial",
     activeModule: null,
     audioMuted: true,
     instantMode: false,
     aiActive: false,
     aiMode: "ppo",
     aiTargetMm: [...DEFAULT_AI_TARGET_MM],
-    routeVariant: "editorial",
+    routeVariant: pathname === "/classic" ? "editorial" : "ambient",
   });
 
   // Keep latestStateRef synced cleanly inside an effect (React Compiler safe)
@@ -214,7 +219,39 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Passive scroll progress listener on Homepage '/' (zero React re-renders!)
+  // Synchronize Mode B <-> Mode A cleanly on client-side SPA navigation while keeping 1 WebGL context
+  useEffect(() => {
+    if (prevPathnameRef.current === pathname) return;
+    prevPathnameRef.current = pathname;
+
+    const ctrl = controllerRef.current;
+    if (pathname === "/" && !isPrivate) {
+      ctrl?.setMode("workcell");
+      const rafId = window.requestAnimationFrame(() => {
+        setModeState("workcell");
+        setTelemetry((prev) =>
+          prev.mode === "workcell" ? prev : { ...prev, mode: "workcell" }
+        );
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+
+    ctrl?.setAiActive(false);
+    ctrl?.setMode("editorial");
+    const rafId = window.requestAnimationFrame(() => {
+      setModeState("editorial");
+      setAiActiveState(false);
+      setSelectedModule(null);
+      setTelemetry((prev) =>
+        prev.mode === "editorial" && prev.activeModule === null && !prev.aiActive
+          ? prev
+          : { ...prev, mode: "editorial", activeModule: null, aiActive: false }
+      );
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [pathname, isPrivate]);
+
+  // Passive scroll progress listener on '/classic' Editorial Mode A (zero React re-renders!)
   useEffect(() => {
     if (isPrivate || routeVariant !== "editorial") return;
 
@@ -485,6 +522,7 @@ const WORKCELL_CANVAS_STYLE: CSSProperties = {
 };
 
 export function RobotArmStageCanvas() {
+  const pathname = usePathname();
   const ctx = useContext(RobotStageContext);
   const { theme, isReady: themeReady } = useTheme();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -503,113 +541,59 @@ export function RobotArmStageCanvas() {
   const syncSelectedWorkcellModule = ctx?.syncSelectedWorkcellModule;
   const forceEnable3D = ctx?.forceEnable3D;
 
-  // Mount single WebGL context ONLY after IntroGate completes + requestIdleCallback
+  const initialModeRef = useRef<RobotStageMode>(mode);
+  const initialRouteVariantRef = useRef<StageRouteVariant>(routeVariant);
+  useEffect(() => {
+    initialModeRef.current = mode;
+    initialRouteVariantRef.current = routeVariant;
+  }, [mode, routeVariant]);
+
+  // Mount single WebGL context immediately at t = 0 ms (zero IntroGate / requestIdleCallback delay)
   useEffect(() => {
     if (isPrivate || !is3DEnabled) return;
     const container = containerRef.current;
     if (!container) return;
 
     let active = true;
-    let started = false;
-    let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
-    let idleHandle: number | undefined;
-    let idleTimeout: ReturnType<typeof setTimeout> | undefined;
+    const resolvedTheme: Theme =
+      document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 
-    const mountScene = () => {
-      if (!active) return;
-      const resolvedTheme: Theme =
-        document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-
-      void import("./robotStageScene")
-        .then(({ RobotStageSceneController: Controller }) => {
-          if (!active || !container.isConnected) return;
-          try {
-            const instance = new Controller({
-              container,
-              initialTheme: resolvedTheme,
-              tier,
-              routeVariant,
-              reducedMotion,
-              callbacks: {
-                onTelemetry: (snap) => pushTelemetry?.(snap),
-                onSelectWorkcellModule: (modId) => syncSelectedWorkcellModule?.(modId),
-                onContextLost: () => {
-                  // Context lost pauses internally; if restored it resumes automatically.
-                },
+    void import("./robotStageScene")
+      .then(({ RobotStageSceneController: Controller }) => {
+        if (!active || !container.isConnected) return;
+        try {
+          const instance = new Controller({
+            container,
+            initialTheme: resolvedTheme,
+            initialMode: initialModeRef.current,
+            tier,
+            routeVariant: initialRouteVariantRef.current,
+            reducedMotion,
+            callbacks: {
+              onTelemetry: (snap) => pushTelemetry?.(snap),
+              onSelectWorkcellModule: (modId) => syncSelectedWorkcellModule?.(modId),
+              onContextLost: () => {
+                // Context lost pauses internally; if restored it resumes automatically.
               },
-            });
-            localControllerRef.current = instance;
-            registerController?.(instance);
-          } catch {
-            notifyWebglFailed?.();
-          }
-        })
-        .catch(() => {
+            },
+          });
+          localControllerRef.current = instance;
+          registerController?.(instance);
+        } catch {
           notifyWebglFailed?.();
-        });
-    };
-
-    const boot = () => {
-      if (!active || started) return;
-      started = true;
-      window.removeEventListener(INTRO_DONE_EVENT, boot);
-      if (fallbackTimer !== undefined) {
-        clearTimeout(fallbackTimer);
-        fallbackTimer = undefined;
-      }
-
-      if (typeof window.requestIdleCallback === "function") {
-        idleHandle = window.requestIdleCallback(() => mountScene(), { timeout: 600 });
-      } else {
-        idleTimeout = setTimeout(mountScene, 120);
-      }
-    };
-
-    let introSeen = false;
-    try {
-      introSeen = sessionStorage.getItem(INTRO_SEEN_KEY) === "1";
-    } catch {
-      introSeen = false;
-    }
-
-    const introActive =
-      !introSeen &&
-      (document.documentElement.dataset.introActive === "true" ||
-        Boolean(document.querySelector(".site-intro")));
-
-    if (introActive) {
-      window.addEventListener(INTRO_DONE_EVENT, boot, { once: true });
-      fallbackTimer = setTimeout(boot, 5500);
-    } else {
-      boot();
-    }
-
-    // Pause our rAF loop cleanly if the user replays the intro animation
-    const onReplayIntro = () => {
-      localControllerRef.current?.setPaused(true);
-    };
-    const onIntroDoneAgain = () => {
-      localControllerRef.current?.setPaused(false);
-    };
-    window.addEventListener(REPLAY_INTRO_EVENT, onReplayIntro);
-    window.addEventListener(INTRO_DONE_EVENT, onIntroDoneAgain);
+        }
+      })
+      .catch(() => {
+        notifyWebglFailed?.();
+      });
 
     return () => {
       active = false;
-      window.removeEventListener(INTRO_DONE_EVENT, boot);
-      window.removeEventListener(REPLAY_INTRO_EVENT, onReplayIntro);
-      window.removeEventListener(INTRO_DONE_EVENT, onIntroDoneAgain);
-      if (fallbackTimer !== undefined) clearTimeout(fallbackTimer);
-      if (idleHandle !== undefined && typeof window.cancelIdleCallback === "function") {
-        window.cancelIdleCallback(idleHandle);
-      }
-      if (idleTimeout !== undefined) clearTimeout(idleTimeout);
-
       registerController?.(null);
       localControllerRef.current?.dispose();
       localControllerRef.current = null;
     };
-    // Deliberately excludes `routeVariant` so navigating between public routes keeps 1 WebGL context!
+    // Deliberately excludes `routeVariant` and `mode` so navigating between public routes keeps 1 WebGL context!
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPrivate, is3DEnabled, tier, reducedMotion]);
 
@@ -629,12 +613,12 @@ export function RobotArmStageCanvas() {
   }
 
   if (!is3DEnabled) {
-    // On Tier 3 / reduced-motion / WebGL unavailable, render static Blender fallback on '/' or when Mode B is open
-    if (routeVariant === "editorial" || mode === "workcell") {
+    // On Tier 3 / reduced-motion / WebGL unavailable, render static Blender fallback behind editorial fallback on '/' & '/classic'
+    if (pathname === "/" || routeVariant === "editorial" || mode === "workcell") {
       return (
         <RobotStaticFallback
           onEnable3D={() => forceEnable3D?.()}
-          isWorkcellOpen={mode === "workcell"}
+          isWorkcellOpen={mode === "workcell" && pathname !== "/"}
         />
       );
     }

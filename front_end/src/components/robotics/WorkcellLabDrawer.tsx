@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useMemo } from "react";
 import useSWR from "swr";
 
@@ -92,6 +93,8 @@ function isEditableElement(target: EventTarget | null): boolean {
 }
 
 export default function WorkcellLabDrawer() {
+  const pathname = usePathname();
+  const isHomePage = pathname === "/";
   const {
     telemetry,
     mode,
@@ -183,7 +186,7 @@ export default function WorkcellLabDrawer() {
     };
   }, [isOpen]);
 
-  // Keyboard shortcuts: 1-5 select modules, Esc closes Mode B, Space toggles AI pause/play
+  // Keyboard shortcuts: 1-5 select modules, Esc closes drawer/AI on '/' or Mode B overlay elsewhere, Space toggles AI
   useEffect(() => {
     if (!isOpen) return;
 
@@ -192,7 +195,15 @@ export default function WorkcellLabDrawer() {
 
       if (event.key === "Escape") {
         event.preventDefault();
-        closeWorkcell();
+        if (isHomePage) {
+          if (aiActive) {
+            setAiActive(false);
+          } else if (telemetry.activeModule !== null) {
+            selectWorkcellModule(null);
+          }
+        } else {
+          closeWorkcell();
+        }
         return;
       }
 
@@ -217,7 +228,15 @@ export default function WorkcellLabDrawer() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, closeWorkcell, selectWorkcellModule, aiActive, setAiActive]);
+  }, [
+    isOpen,
+    isHomePage,
+    telemetry.activeModule,
+    closeWorkcell,
+    selectWorkcellModule,
+    aiActive,
+    setAiActive,
+  ]);
 
   if (!isOpen) {
     return null;
@@ -310,16 +329,28 @@ export default function WorkcellLabDrawer() {
             <span>AI Lab</span>
           </button>
 
-          <button
-            type="button"
-            className="workcell-close-btn"
-            onClick={closeWorkcell}
-            aria-label="Tutup 3D Workcell Lab (Esc)"
-            title="Tutup 3D Workcell Lab (Esc)"
-          >
-            <span aria-hidden="true">×</span>
-            <kbd className="workcell-kbd">Esc</kbd>
-          </button>
+          {isHomePage ? (
+            <Link
+              href="/classic"
+              className="workcell-close-btn"
+              aria-label="Buka Mode Klasik Editorial"
+              title="Buka tampilan editorial klasik"
+            >
+              <span>Klasik</span>
+              <span aria-hidden="true">↗</span>
+            </Link>
+          ) : (
+            <button
+              type="button"
+              className="workcell-close-btn"
+              onClick={closeWorkcell}
+              aria-label="Tutup 3D Workcell Lab (Esc)"
+              title="Tutup 3D Workcell Lab (Esc)"
+            >
+              <span aria-hidden="true">×</span>
+              <kbd className="workcell-kbd">Esc</kbd>
+            </button>
+          )}
         </div>
       </header>
 
@@ -570,11 +601,11 @@ export default function WorkcellLabDrawer() {
                 </div>
                 <div className="workcell-dossier__actions">
                   <Link
-                    href="/#profil"
+                    href="/classic#profil"
                     className="workcell-action-primary"
                     onClick={closeWorkcell}
                   >
-                    Open Full Profile →
+                    Buka Mode Klasik →
                   </Link>
                   <Link
                     href="/skills"

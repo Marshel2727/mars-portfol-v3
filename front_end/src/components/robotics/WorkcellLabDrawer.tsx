@@ -233,21 +233,19 @@ export default function WorkcellLabDrawer() {
       aria-modal="true"
       aria-label="Robot ARM v1 Interactive Workcell & Genesis AI Lab"
     >
-      {/* Top Control Bar */}
+      {/* Compact Floating Top HUD (Left Identity + Right Action Pill — zero full-width bar) */}
       <header className="workcell-topbar">
-        <div className="workcell-topbar__brand">
+        <div className="workcell-topbar__brand" title="Robot ARM v1 // Workcell & AI Lab">
           <span className="workcell-badge-dot" aria-hidden="true" />
-          <span className="workcell-topbar__title">
-            ROBOT ARM V1 // WORKCELL &amp; AI LAB
-          </span>
+          <span className="workcell-topbar__title">ROBOT ARM V1</span>
           <span className="workcell-topbar__phase telemetry-value">
             {aiActive
               ? aiMode === "ppo"
-                ? "GENESIS PPO · 50 HZ"
-                : "ANALYTICAL 4-DOF IK"
+                ? "PPO · 50HZ"
+                : "4-DOF IK"
               : telemetry.workcellLoaded
-                ? `PHASE · ${telemetry.workcellPhase}`
-                : "LOADING WORKCELL…"}
+                ? telemetry.workcellPhase
+                : "LOADING…"}
           </span>
         </div>
 
@@ -265,12 +263,25 @@ export default function WorkcellLabDrawer() {
 
           <button
             type="button"
-            className={`workcell-ctrl-btn${!audioMuted ? " workcell-ctrl-btn--active" : ""}`}
+            className={`workcell-ctrl-btn workcell-ctrl-btn--icon${!audioMuted ? " workcell-ctrl-btn--active" : ""}`}
             onClick={toggleAudio}
             aria-pressed={!audioMuted}
-            title={audioMuted ? "Enable procedural servo audio" : "Mute servo audio"}
+            aria-label={audioMuted ? "Aktifkan suara servo" : "Bisukan suara servo"}
+            title={audioMuted ? "Audio Off — klik untuk mengaktifkan suara servo" : "Audio On — klik untuk membisukan"}
           >
-            <span>{audioMuted ? "Audio Off" : "Audio On"}</span>
+            {audioMuted ? (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <line x1="23" y1="9" x2="17" y2="15" />
+                <line x1="17" y1="9" x2="23" y2="15" />
+              </svg>
+            ) : (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+              </svg>
+            )}
           </button>
 
           <button
@@ -280,7 +291,7 @@ export default function WorkcellLabDrawer() {
             aria-pressed={aiActive}
             title="Toggle 50 Hz Genesis PPO RL & Analytical IK Playground (Space)"
           >
-            <span>AI Playground</span>
+            <span>AI Lab</span>
           </button>
 
           <button
@@ -288,34 +299,28 @@ export default function WorkcellLabDrawer() {
             className="workcell-close-btn"
             onClick={closeWorkcell}
             aria-label="Tutup 3D Workcell Lab (Esc)"
+            title="Tutup 3D Workcell Lab (Esc)"
           >
-            <span>Close</span>
+            <span aria-hidden="true">×</span>
             <kbd className="workcell-kbd">Esc</kbd>
           </button>
         </div>
       </header>
 
-      {/* Compact Stage Hint when no module / AI panel is open */}
+      {/* Subtle Single-Line Bottom Micro-Hint (keeps upper 3D lab 100% open) */}
       {!showDrawer && (
-        <div className="workcell-stage-hint" role="status">
-          <p className="workcell-stage-hint__eyebrow">INTERACTIVE WORKCELL READY</p>
-          <p className="workcell-stage-hint__text">
-            Click a cartridge on the conveyor or press <kbd className="workcell-kbd">1</kbd>–
-            <kbd className="workcell-kbd">5</kbd> to dispatch pick-and-place, or launch{" "}
-            <button
-              type="button"
-              className="workcell-inline-link"
-              onClick={() => setAiActive(true)}
-            >
-              AI Playground
-            </button>
-            .
-          </p>
-          <p className="workcell-stage-hint__telemetry telemetry-value">
-            J1 {formatSigned(telemetry.qDeg[0])}° · J2 {formatSigned(telemetry.qDeg[1])}° · J3{" "}
-            {formatSigned(telemetry.qDeg[2])}° · TCP {Math.round(telemetry.tcpMm[0])},
-            {Math.round(telemetry.tcpMm[1])},{Math.round(telemetry.tcpMm[2])} mm
-          </p>
+        <div className="workcell-stage-hint telemetry-value" role="status">
+          <span>
+            Click cartridge or <kbd className="workcell-kbd">1</kbd>–<kbd className="workcell-kbd">5</kbd>
+          </span>
+          <span className="workcell-stage-hint__sep" aria-hidden="true">·</span>
+          <span>
+            J1 {formatSigned(telemetry.qDeg[0])}° · J2 {formatSigned(telemetry.qDeg[1])}° · J3 {formatSigned(telemetry.qDeg[2])}°
+          </span>
+          <span className="workcell-stage-hint__sep" aria-hidden="true">·</span>
+          <span>
+            TCP {Math.round(telemetry.tcpMm[0])}, {Math.round(telemetry.tcpMm[1])}, {Math.round(telemetry.tcpMm[2])} mm
+          </span>
         </div>
       )}
 

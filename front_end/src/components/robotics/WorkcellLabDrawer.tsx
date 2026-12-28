@@ -10,10 +10,11 @@ import { WORKCELL_MODULE_NODE_MAP } from "@/lib/robotics/choreography";
 import type { WorkcellModuleId } from "@/lib/robotics/types";
 import { mergeSiteContent } from "@/lib/siteContent";
 import { getAboutProfile } from "@/services/about";
+import { getAllCertificates } from "@/services/certificates";
 import { getAllProjects } from "@/services/project";
 import { getSiteContent } from "@/services/siteContent";
 import { getAllSkill } from "@/services/skills";
-import type { Project, Skill } from "@/types";
+import type { Certificate, Project, Skill } from "@/types";
 
 const MODULE_ORDER: readonly {
   id: WorkcellModuleId;
@@ -21,11 +22,11 @@ const MODULE_ORDER: readonly {
   shortLabel: string;
   code: string;
 }[] = [
-  { id: "about", keyNum: "1", shortLabel: "About", code: "01" },
-  { id: "robot", keyNum: "2", shortLabel: "Robot ARM v1", code: "02" },
-  { id: "projects", keyNum: "3", shortLabel: "Projects", code: "03" },
-  { id: "skills", keyNum: "4", shortLabel: "Skills", code: "04" },
-  { id: "contact", keyNum: "5", shortLabel: "Contact", code: "05" },
+  { id: "about", keyNum: "1", shortLabel: "Beranda", code: "01" },
+  { id: "skills", keyNum: "2", shortLabel: "Skills", code: "02" },
+  { id: "projects", keyNum: "3", shortLabel: "Project", code: "03" },
+  { id: "robot", keyNum: "4", shortLabel: "Sertifikat", code: "04" },
+  { id: "contact", keyNum: "5", shortLabel: "Kontak", code: "05" },
 ] as const;
 
 const OFFLINE_PROJECT_SNAPSHOT = [
@@ -121,6 +122,11 @@ export default function WorkcellLabDrawer() {
   const { data: skillsData } = useSWR(isOpen ? "/skills/" : null, getAllSkill, {
     shouldRetryOnError: false,
   });
+  const { data: certificatesData } = useSWR(
+    isOpen ? "/certificates/" : null,
+    getAllCertificates,
+    { shouldRetryOnError: false }
+  );
   const { data: siteContentRecord } = useSWR(
     isOpen ? "/site-content/" : null,
     getSiteContent,
@@ -156,6 +162,16 @@ export default function WorkcellLabDrawer() {
     }
     return Array.from(map.entries());
   }, [skillsData]);
+
+  const certificates: Certificate[] = useMemo(() => {
+    if (!Array.isArray(certificatesData)) return [];
+    return [...certificatesData].sort(
+      (a, b) =>
+        Number(Boolean(b.is_featured)) - Number(Boolean(a.is_featured)) ||
+        (a.display_order || 99) - (b.display_order || 99) ||
+        b.id - a.id
+    );
+  }, [certificatesData]);
 
   // Lock background scroll while Mode B overlay is active
   useEffect(() => {
@@ -347,12 +363,12 @@ export default function WorkcellLabDrawer() {
                   : activeModule === "about"
                     ? fullName
                     : activeModule === "robot"
-                      ? "Robot ARM v1 — 4-DOF Manipulator"
+                      ? "Sertifikat & Kredensial"
                       : activeModule === "projects"
-                        ? "Featured Engineering Systems"
+                        ? "Daftar Project"
                         : activeModule === "skills"
-                          ? "Technical Stack & Capabilities"
-                          : "Start a Collaboration"}
+                          ? "Skills & Kemampuan"
+                          : "Hubungi & Kolaborasi"}
               </h2>
             </div>
 
@@ -572,33 +588,90 @@ export default function WorkcellLabDrawer() {
             ) : activeModule === "robot" ? (
               <div className="workcell-dossier">
                 <p className="workcell-dossier__lead">
-                  Desktop 4-DOF articulated robotic manipulator designed in SOLIDWORKS 2025,
-                  rigged in Blender, and trained with Genesis GPU reinforcement learning.
+                  Daftar sertifikasi, lisensi teknis, dan kredensial resmi yang telah diraih.
                 </p>
-                <dl className="workcell-spec-list">
-                  {ROBOT_SPECS.map((spec) => (
-                    <div key={spec.label} className="workcell-spec-row">
-                      <dt>{spec.label}</dt>
-                      <dd className="telemetry-value">{spec.value}</dd>
-                    </div>
-                  ))}
-                </dl>
+
+                {certificates.length > 0 ? (
+                  <div className="workcell-project-list">
+                    {certificates.map((cert) => {
+                      const certHref = safePublicHref(cert.credential_url || cert.file_url);
+                      const inner = (
+                        <>
+                          <div className="workcell-project-item__top">
+                            <span className="workcell-project-item__cat">
+                              {cert.category || "SERTIFIKAT"}
+                            </span>
+                            <span aria-hidden="true">↗</span>
+                          </div>
+                          <h3>{cert.title}</h3>
+                          <p>
+                            {cert.issuer}
+                            {cert.issue_date ? ` · ${cert.issue_date}` : ""}
+                          </p>
+                          {cert.credential_id && (
+                            <div className="workcell-meta-row">
+                              <span className="workcell-chip">ID: {cert.credential_id}</span>
+                            </div>
+                          )}
+                        </>
+                      );
+
+                      return certHref ? (
+                        <a
+                          key={cert.id}
+                          href={certHref}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="workcell-project-item"
+                        >
+                          {inner}
+                        </a>
+                      ) : (
+                        <div key={cert.id} className="workcell-project-item">
+                          {inner}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="workcell-callout">
+                    <span className="workcell-callout__label">SERTIFIKAT</span>
+                    <p>
+                      Lihat daftar lengkap sertifikat dan dokumen kredensial di halaman Sertifikat.
+                    </p>
+                  </div>
+                )}
+
                 <div className="workcell-dossier__actions">
-                  <button
-                    type="button"
+                  <Link
+                    href="/certificates"
                     className="workcell-action-primary"
-                    onClick={() => setAiActive(true)}
+                    onClick={closeWorkcell}
                   >
-                    Launch 50 Hz AI Playground →
-                  </button>
+                    Lihat Semua Sertifikat →
+                  </Link>
                   <button
                     type="button"
                     className="workcell-action-secondary"
-                    onClick={() => selectWorkcellModule("projects")}
+                    onClick={() => setAiActive(true)}
                   >
-                    Inspect Projects
+                    Buka AI Lab
                   </button>
                 </div>
+
+                <details className="workcell-spec-details">
+                  <summary className="workcell-spec-details__summary">
+                    Spesifikasi Teknis Robot ARM v1
+                  </summary>
+                  <dl className="workcell-spec-list">
+                    {ROBOT_SPECS.map((spec) => (
+                      <div key={spec.label} className="workcell-spec-row">
+                        <dt>{spec.label}</dt>
+                        <dd className="telemetry-value">{spec.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </details>
               </div>
             ) : activeModule === "projects" ? (
               <div className="workcell-dossier">

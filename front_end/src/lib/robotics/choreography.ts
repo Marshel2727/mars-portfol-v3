@@ -138,31 +138,31 @@ export const WORKCELL_MODULE_NODE_MAP: Record<
   about: {
     nodeName: 'Portfolio_Box_01_About',
     index: 0,
-    label: '01 About',
+    label: '01 Beranda',
     accentHex: '#71c9c2',
   },
-  robot: {
-    nodeName: 'Portfolio_Box_02_RobotArm',
+  skills: {
+    nodeName: 'Portfolio_Box_04_Skills',
     index: 1,
-    label: '02 Robot ARM v1',
-    accentHex: '#fa7014',
+    label: '02 Skills',
+    accentHex: '#88bb91',
   },
   projects: {
     nodeName: 'Portfolio_Box_03_Projects',
     index: 2,
-    label: '03 Projects',
+    label: '03 Project',
     accentHex: '#4f86f7',
   },
-  skills: {
-    nodeName: 'Portfolio_Box_04_Skills',
+  robot: {
+    nodeName: 'Portfolio_Box_02_RobotArm',
     index: 3,
-    label: '04 Skills',
-    accentHex: '#88bb91',
+    label: '04 Sertifikat',
+    accentHex: '#fa7014',
   },
   contact: {
     nodeName: 'Portfolio_Box_05_Contact',
     index: 4,
-    label: '05 Contact',
+    label: '05 Kontak',
     accentHex: '#f07852',
   },
 };

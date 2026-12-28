@@ -5282,6 +5282,46 @@ body { overflow-x: clip; }
   font-size: 16px !important;
 }
 
+.workcell-spec-details {
+  margin-top: 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(243, 240, 232, 0.1);
+  background: rgba(6, 10, 9, 0.36);
+  padding: 10px 12px;
+}
+
+.workcell-spec-details__summary {
+  cursor: pointer;
+  font-family: var(--font-mono-editorial);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #71c9c2;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.workcell-spec-details__summary::-webkit-details-marker {
+  display: none;
+}
+
+.workcell-spec-details__summary::after {
+  content: "+";
+  font-size: 13px;
+  opacity: 0.8;
+}
+
+.workcell-spec-details[open] .workcell-spec-details__summary {
+  margin-bottom: 10px;
+}
+
+.workcell-spec-details[open] .workcell-spec-details__summary::after {
+  content: "−";
+}
+
 .workcell-spec-list {
   margin: 0;
   display: grid;

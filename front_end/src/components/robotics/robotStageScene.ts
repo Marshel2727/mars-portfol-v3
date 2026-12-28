@@ -3,14 +3,13 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 import type { Theme } from '@/lib/theme';
 import {
   ALPHA_CLAMP,
   ALPHA_OPEN,
   alphaRadToGripperMm,
-  applyRobotPoseToNodes,
-  blToGl,
   clamp,
   clampJoint4Rad,
   computeFkTcp,
@@ -28,8 +27,12 @@ import {
   solveIk4Dof,
   WORKSPACE_R_MAX,
   WORKSPACE_R_MIN,
-  type RobotRigNodes,
 } from '@/lib/robotics/kinematics';
+import {
+  applyRobotPoseToNodes,
+  blToGl,
+  type RobotRigNodes,
+} from '@/lib/robotics/kinematicsThree';
 import {
   BOOT_FOLDED_POSE,
   poseDegToRad,
@@ -241,15 +244,16 @@ const THEME_PALETTES: Record<Theme | 'darkLab', ThemeRigPalette> = {
   },
   darkLab: {
     keyColor: new THREE.Color('#fff6ec'),
-    keyIntensity: 2.3,
+    keyIntensity: 2.35,
     rimColor: new THREE.Color('#66e4ff'),
-    rimIntensity: 2.75,
+    rimIntensity: 2.8,
     fillColor: new THREE.Color('#ff9848'),
-    fillIntensity: 1.4,
-    hemiSky: new THREE.Color('#a2c4ff'),
-    hemiGround: new THREE.Color('#161f2c'),
-    hemiIntensity: 0.82,
-    envIntensity: 1.25,
+    fillIntensity: 1.45,
+    // Folded static interior PointLights into hemisphere + PMREM environment lighting
+    hemiSky: new THREE.Color('#b6d2ff'),
+    hemiGround: new THREE.Color('#2a3648'),
+    hemiIntensity: 1.48,
+    envIntensity: 1.58,
     shadowOpacity: 0.36,
     exposure: 1.12,
     latticePrimary: new THREE.Color('#f07852'),
@@ -512,6 +516,211 @@ function disposeObjectTree(root: THREE.Object3D): void {
   for (const geo of geometries) geo.dispose();
 }
 
+const ANIMATED_WORKCELL_PREFIXES = [
+  'Portfolio_Box_',
+  'Conveyor_Slats_Group',
+  'Pad_HoloRing_',
+  'Conveyor_Chevron_',
+  'Pad_Laser',
+  'Pickup_Laser',
+  'EStop_',
+];
+
+const ANIMATED_WORKCELL_EXACT = new Set([
+  'Inspection_Hologram_Cone',
+  'Monitor_LiveScanBar',
+  'Monitor_ScanBar',
+  'PSU_LiveScanBar',
+  'Robot_Pedestal_LED',
+  'Gripper_StatusLED_Bar',
+  'Inspection_Pad_Ring',
+  'Inspection_Pad_Lens',
+  'Portal_NegY_BeaconLED',
+  'Portal_PosY_BeaconLED',
+]);
+
+function isAnimatedWorkcellNodeName(name: string): boolean {
+  if (!name) return false;
+  if (ANIMATED_WORKCELL_EXACT.has(name)) return true;
+  for (let i = 0; i < ANIMATED_WORKCELL_PREFIXES.length; i += 1) {
+    if (name.startsWith(ANIMATED_WORKCELL_PREFIXES[i])) return true;
+  }
+  return false;
+}
+
+function shouldKeepDoubleSide(meshName: string, matName: string): boolean {
+  return (
+    meshName.includes('Decal') ||
+    meshName.includes('Hologram') ||
+    meshName.includes('HoloRing') ||
+    meshName.includes('Laser') ||
+    meshName.includes('Ring') ||
+    meshName.includes('Grid') ||
+    meshName.includes('Reticle') ||
+    meshName.includes('InnerGlow') ||
+    meshName.includes('ScanBar') ||
+    matName.includes('Decal') ||
+    matName.includes('Hologram') ||
+    matName.includes('Glass') ||
+    matName.includes('Acrylic') ||
+    matName.includes('InnerGlow') ||
+    matName.includes('ScanBar')
+  );
+}
+
+function downgradePhysicalToStandard(
+  mat: THREE.MeshPhysicalMaterial
+): THREE.MeshStandardMaterial {
+  const std = new THREE.MeshStandardMaterial({
+    name: mat.name,
+    color: mat.color.clone(),
+    map: mat.map,
+    normalMap: mat.normalMap,
+    normalScale: mat.normalScale.clone(),
+    roughness: mat.roughness,
+    roughnessMap: mat.roughnessMap,
+    metalness: mat.metalness,
+    metalnessMap: mat.metalnessMap,
+    emissive: mat.emissive.clone(),
+    emissiveMap: mat.emissiveMap,
+    emissiveIntensity: mat.emissiveIntensity,
+    alphaMap: mat.alphaMap,
+    aoMap: mat.aoMap,
+    aoMapIntensity: mat.aoMapIntensity,
+    bumpMap: mat.bumpMap,
+    bumpScale: mat.bumpScale,
+    transparent: mat.transparent,
+    opacity: mat.opacity,
+    alphaTest: mat.alphaTest,
+    depthWrite: mat.depthWrite,
+    depthTest: mat.depthTest,
+    side: mat.side,
+    envMapIntensity: mat.envMapIntensity,
+    vertexColors: mat.vertexColors,
+    polygonOffset: mat.polygonOffset,
+    polygonOffsetFactor: mat.polygonOffsetFactor,
+    polygonOffsetUnits: mat.polygonOffsetUnits,
+  });
+  return std;
+}
+
+function mergeMeshesByMaterial(
+  root: THREE.Object3D,
+  options: {
+    skipNode?: (obj: THREE.Object3D) => boolean;
+    castShadow: boolean;
+    receiveShadow: boolean;
+    namePrefix: string;
+  }
+): number {
+  root.updateMatrixWorld(true);
+  const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const relMatrix = new THREE.Matrix4();
+
+  const buckets = new Map<THREE.Material, THREE.Mesh[]>();
+  const skipCache = new WeakMap<THREE.Object3D, boolean>();
+
+  const isSkippedSubtree = (obj: THREE.Object3D): boolean => {
+    const cached = skipCache.get(obj);
+    if (cached !== undefined) return cached;
+    let cur: THREE.Object3D | null = obj;
+    let skip = false;
+    while (cur && cur !== root) {
+      if (options.skipNode?.(cur)) {
+        skip = true;
+        break;
+      }
+      cur = cur.parent;
+    }
+    skipCache.set(obj, skip);
+    return skip;
+  };
+
+  root.traverse((obj) => {
+    if (obj === root || !(obj instanceof THREE.Mesh)) return;
+    if (Array.isArray(obj.material) || !obj.material || !obj.geometry) return;
+    if (!obj.geometry.getAttribute('position')) return;
+    if (isSkippedSubtree(obj)) return;
+
+    const bucket = buckets.get(obj.material);
+    if (bucket) {
+      bucket.push(obj);
+    } else {
+      buckets.set(obj.material, [obj]);
+    }
+  });
+
+  // Track geometries referenced by meshes outside merged buckets so we never dispose a shared geometry
+  const keptGeoms = new Set<THREE.BufferGeometry>();
+  const mergedMeshes = new Set<THREE.Mesh>();
+  for (const meshes of buckets.values()) {
+    if (meshes.length >= 2) {
+      for (const m of meshes) mergedMeshes.add(m);
+    }
+  }
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && !mergedMeshes.has(obj) && obj.geometry) {
+      keptGeoms.add(obj.geometry);
+    }
+  });
+
+  let mergedCount = 0;
+  let bucketIdx = 0;
+  for (const [mat, meshes] of buckets.entries()) {
+    if (meshes.length < 2) continue;
+
+    // Determine attributes present across EVERY mesh in this bucket (always keep position + normal)
+    const firstAttrs = Object.keys(meshes[0].geometry.attributes);
+    const allowedAttrs = new Set(['position', 'normal', 'uv', 'color']);
+    const sharedAttrs = new Set(
+      firstAttrs.filter(
+        (attr) =>
+          allowedAttrs.has(attr) &&
+          meshes.every((m) => Boolean(m.geometry.getAttribute(attr)))
+      )
+    );
+    sharedAttrs.add('position');
+    sharedAttrs.add('normal');
+
+    const prepared: THREE.BufferGeometry[] = [];
+    for (const mesh of meshes) {
+      const src = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+      relMatrix.multiplyMatrices(invRoot, mesh.matrixWorld);
+      src.applyMatrix4(relMatrix);
+      if (!src.getAttribute('normal')) {
+        src.computeVertexNormals();
+      }
+      for (const attrName of Object.keys(src.attributes)) {
+        if (!sharedAttrs.has(attrName)) {
+          src.deleteAttribute(attrName);
+        }
+      }
+      prepared.push(src);
+    }
+
+    const merged = mergeGeometries(prepared, false);
+    for (const g of prepared) g.dispose();
+    if (!merged) continue;
+
+    const mergedMesh = new THREE.Mesh(merged, mat);
+    mergedMesh.name = `${options.namePrefix}_${mat.name || bucketIdx}`;
+    mergedMesh.castShadow = options.castShadow;
+    mergedMesh.receiveShadow = options.receiveShadow;
+    root.add(mergedMesh);
+
+    for (const mesh of meshes) {
+      mesh.parent?.remove(mesh);
+      if (!keptGeoms.has(mesh.geometry)) {
+        mesh.geometry.dispose();
+      }
+    }
+    mergedCount += meshes.length;
+    bucketIdx += 1;
+  }
+
+  return mergedCount;
+}
+
 const LATTICE_DOT_VERT = /* glsl */ `
   attribute vec3 aColor;
   uniform float uPixelRatio;
@@ -627,6 +836,7 @@ export class RobotStageSceneController {
 
   private dracoLoader: DRACOLoader;
   private gltfLoader: GLTFLoader;
+  private dracoDisposed = false;
 
   // Procedural 3K twill carbon textures & Mode A AO shadow texture (disposed cleanly on teardown)
   private carbonColorTex: THREE.CanvasTexture | null = null;
@@ -686,7 +896,9 @@ export class RobotStageSceneController {
 
   private boxNodes = new Map<WorkcellModuleId, THREE.Object3D>();
   private lidNodes = new Map<WorkcellModuleId, THREE.Object3D>();
-  private boxMeshToId = new Map<THREE.Object3D, WorkcellModuleId>();
+  private boxPickBoxes = new Map<WorkcellModuleId, THREE.Box3>();
+  private boxPickLocalBoxes = new Map<WorkcellModuleId, THREE.Box3>();
+  private boxPickDirty = true;
   private baseSlotY = new Map<WorkcellModuleId, number>();
   private slatsGroup: THREE.Object3D | null = null;
 
@@ -738,6 +950,7 @@ export class RobotStageSceneController {
   private workcellProgress = 0;
   private lastEmittedLoadProgress = -1;
   private workcellCompiled = false;
+  private workcellCompiling = false;
   private workcellReadyToEnter = false;
   private readyFrameCount = 0;
   private bootElapsed = 0;
@@ -750,7 +963,12 @@ export class RobotStageSceneController {
   private targetCamPos = new THREE.Vector3(0.40, 0.30, 0.72);
   private targetCamLook = new THREE.Vector3(-0.145, 0.095, 0.02);
   private userOrbiting = false;
+  private userDragging = false;
+  private lastInteractionMs = 0;
+  private lastRaycastMs = 0;
   private workflowRimTint = 0;
+  private prevShadowKey = '';
+  private shadowNeedsUpdate = true;
 
   // Workcell state machine
   private workcellStage: ChoreoStage = 'IDLE';
@@ -778,8 +996,12 @@ export class RobotStageSceneController {
   private externalPaused = false;
   private rafId = 0;
   private prevTime = 0;
+  private lastRenderMs = 0;
   private elapsed = 0;
   private telemetryAccum = 0;
+  private latticeAccum = 0;
+  private lastTelemetrySig = '';
+  private lastLatticePaletteKey = '';
   private fpsSmooth = 60;
   private slowFrameSeconds = 0;
   private shadowDowngraded = false;
@@ -791,6 +1013,7 @@ export class RobotStageSceneController {
   private readonly tmpVecA = new THREE.Vector3();
   private readonly tmpVecB = new THREE.Vector3();
   private readonly tmpVecC = new THREE.Vector3();
+  private readonly tmpRayHit = new THREE.Vector3();
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpColorA = new THREE.Color();
   private readonly tmpColorB = new THREE.Color();
@@ -824,6 +1047,8 @@ export class RobotStageSceneController {
     this.renderer.toneMappingExposure = initPal.exposure;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.setClearColor(0x000000, 0);
 
     const canvas = this.renderer.domElement;
@@ -854,6 +1079,7 @@ export class RobotStageSceneController {
     this.controls.target.copy(this.currentLookAt);
     this.controls.enabled = false;
     this.controls.addEventListener('start', this.onControlsStart);
+    this.controls.addEventListener('end', this.onControlsEnd);
 
     // 3. PMREM / RoomEnvironment IBL
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -894,20 +1120,24 @@ export class RobotStageSceneController {
     this.fillLight.position.set(-0.42, 0.36, 0.78);
     this.scene.add(this.fillLight);
 
-    // 4b. Mode B Enclosed 360° Interior Fills & Dynamic Synchronized Workcell PointLights
+    // 4b. Static interior PointLights folded into HemisphereLight + PMREM envMapIntensity (disabled for zero shader cost)
     this.workcellInteriorFill = new THREE.PointLight('#c4dcff', 0, 3.6, 1.4);
+    this.workcellInteriorFill.visible = false;
     blToGl(-0.48, -0.32, 0.62, this.workcellInteriorFill.position);
     this.scene.add(this.workcellInteriorFill);
 
     this.workcellBackFill = new THREE.PointLight('#d8e6ff', 0, 3.2, 1.4);
+    this.workcellBackFill.visible = false;
     blToGl(-0.08, 0.36, 0.48, this.workcellBackFill.position);
     this.scene.add(this.workcellBackFill);
 
     this.padUplight = new THREE.PointLight('#5ce1ff', 0, 0.45, 1.8);
+    this.padUplight.visible = false;
     blToGl(INSPECTION_PAD_X, INSPECTION_PAD_Y, 0.055, this.padUplight.position);
     this.scene.add(this.padUplight);
 
     this.pickupBayLight = new THREE.PointLight('#ff9440', 0, 0.5, 1.8);
+    this.pickupBayLight.visible = false;
     blToGl(CONVEYOR_X, PICKUP_Y, 0.11, this.pickupBayLight.position);
     this.scene.add(this.pickupBayLight);
 
@@ -996,8 +1226,8 @@ export class RobotStageSceneController {
     this.latticeGroup = new THREE.Group();
     this.scene.add(this.latticeGroup);
 
-    const cols = this.tier === 'tier2' ? 7 : 9;
-    const rows = this.tier === 'tier2' ? 7 : 9;
+    const cols = this.tier === 'tier2' ? 6 : 7;
+    const rows = this.tier === 'tier2' ? 6 : 7;
     const rng = createSeededRng(0x4d415253);
     for (let r = 0; r < rows; r += 1) {
       for (let c = 0; c < cols; c += 1) {
@@ -1023,7 +1253,7 @@ export class RobotStageSceneController {
     }
 
     const nodeCount = this.latticeNodes.length;
-    this.latticeMaxSegments = (nodeCount * (nodeCount - 1)) / 2;
+    this.latticeMaxSegments = this.tier === 'tier2' ? 96 : 140;
     this.latticeDotPos = new Float32Array(nodeCount * 3);
     this.latticeDotCol = new Float32Array(nodeCount * 3);
     this.latticeDotPosAttr = new THREE.BufferAttribute(this.latticeDotPos, 3);
@@ -1096,9 +1326,10 @@ export class RobotStageSceneController {
     this.aiTargetRing.visible = false;
     this.scene.add(this.aiTargetRing);
 
-    // 8. GLTF + Draco Loader (matches asset-engineer's Draco + WebP exports)
+    // 8. GLTF + Draco Loader (worker limit capped to 2; disposed after both GLBs load)
     this.dracoLoader = new DRACOLoader();
     this.dracoLoader.setDecoderPath(DRACO_DECODER_PATH);
+    this.dracoLoader.setWorkerLimit(2);
     this.gltfLoader = new GLTFLoader();
     this.gltfLoader.setDRACOLoader(this.dracoLoader);
 
@@ -1139,6 +1370,8 @@ export class RobotStageSceneController {
     window.addEventListener('blur', this.onPointerReset);
     document.addEventListener('mouseleave', this.onPointerReset);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
+    canvas.addEventListener('pointerdown', this.onCanvasPointerDown, { passive: true });
+    window.addEventListener('pointerup', this.onCanvasPointerUp, { passive: true });
     canvas.addEventListener('pointermove', this.onCanvasPointerMove);
     canvas.addEventListener('click', this.onCanvasClick);
     canvas.addEventListener('webglcontextlost', this.onWebglContextLost);
@@ -1149,7 +1382,7 @@ export class RobotStageSceneController {
 
     if (this.mode === 'workcell') {
       this.loadStage = 'robot';
-      this.emitTelemetry();
+      this.emitTelemetry(true);
       void Promise.all([this.ensureRobotLoaded(), this.ensureWorkcellLoaded()]);
     } else if (this.routeVariant === 'editorial') {
       this.loadStage = 'robot';
@@ -1159,7 +1392,7 @@ export class RobotStageSceneController {
       this.robotProgress = 1;
       this.loadProgress = 1;
       this.loadStage = 'ready';
-      this.emitTelemetry();
+      this.emitTelemetry(true);
     }
 
     this.prevTime = performance.now();
@@ -1191,7 +1424,7 @@ export class RobotStageSceneController {
 
   private getTargetPixelRatio(): number {
     const raw = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const maxDpr = this.viewportWidth < MOBILE_BREAKPOINT || this.tier !== 'tier1' ? 1.25 : 1.5;
+    const maxDpr = this.viewportWidth < MOBILE_BREAKPOINT || this.tier !== 'tier1' ? 1.0 : 1.25;
     return Math.min(raw, maxDpr);
   }
 
@@ -1238,13 +1471,19 @@ export class RobotStageSceneController {
       this.fillLight.position.set(-0.42, 0.36, 0.78);
     }
 
-    // Mode B interior fill & dynamic point lights active only in Workcell mode
-    this.workcellInteriorFill.intensity = isWorkcell ? 1.05 : 0;
-    this.workcellBackFill.intensity = isWorkcell ? 0.85 : 0;
+    // Static interior PointLights remain folded into HemisphereLight + PMREM environment lighting
+    this.workcellInteriorFill.intensity = 0;
+    this.workcellInteriorFill.visible = false;
+    this.workcellBackFill.intensity = 0;
+    this.workcellBackFill.visible = false;
     if (!isWorkcell) {
       this.padUplight.intensity = 0;
+      this.padUplight.visible = false;
       this.pickupBayLight.intensity = 0;
+      this.pickupBayLight.visible = false;
     }
+
+    this.shadowNeedsUpdate = true;
 
     if (isWorkcell) {
       this.scene.background = this.workcellBgColor;
@@ -1367,15 +1606,24 @@ export class RobotStageSceneController {
       Math.abs(this.loadProgress - this.lastEmittedLoadProgress) >= 0.04
     ) {
       this.lastEmittedLoadProgress = this.loadProgress;
-      this.emitTelemetry();
+      this.emitTelemetry(forceEmit || stageChanged);
     }
   }
 
-  private maybeFinalizeWorkcellCompile(): void {
+  private maybeDisposeDraco(): void {
+    if (this.dracoDisposed) return;
+    if (this.robotRoot && this.workcellRoot) {
+      this.dracoDisposed = true;
+      this.dracoLoader.dispose();
+    }
+  }
+
+  private async maybeFinalizeWorkcellCompile(): Promise<void> {
     if (
       this.disposed ||
       this.mode !== 'workcell' ||
       this.workcellCompiled ||
+      this.workcellCompiling ||
       !this.robotRoot ||
       !this.workcellRoot ||
       !this.isReady ||
@@ -1384,6 +1632,7 @@ export class RobotStageSceneController {
       return;
     }
 
+    this.workcellCompiling = true;
     this.syncVisibilityForState();
     if (this.rig) {
       applyRobotPoseToNodes(this.rig, this.currentQ, this.currentAlpha);
@@ -1392,17 +1641,29 @@ export class RobotStageSceneController {
     this.loadStage = 'compile';
     this.loadProgress = 0.95;
     this.lastEmittedLoadProgress = 0.95;
-    this.emitTelemetry();
+    this.emitTelemetry(true);
 
     try {
-      this.renderer.compile(this.scene, this.camera);
+      if (typeof this.renderer.compileAsync === 'function') {
+        await this.renderer.compileAsync(this.scene, this.camera);
+      } else {
+        this.renderer.compile(this.scene, this.camera);
+      }
     } catch {
-      // Non-fatal fallback: WebGL driver compiles lazily on the next render call.
+      try {
+        this.renderer.compile(this.scene, this.camera);
+      } catch {
+        // Non-fatal fallback: WebGL driver compiles lazily on the next render call.
+      }
     }
 
+    if (this.disposed) return;
+    this.workcellCompiling = false;
     this.workcellCompiled = true;
     this.readyFrameCount = 0;
-    this.emitTelemetry();
+    this.shadowNeedsUpdate = true;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.emitTelemetry(true);
   }
 
   public async ensureRobotLoaded(): Promise<void> {
@@ -1480,9 +1741,11 @@ export class RobotStageSceneController {
 
           this.robotProgress = 1;
           this.isReady = true;
+          this.shadowNeedsUpdate = true;
           this.syncVisibilityForState();
           this.syncLoadProgress(true);
-          this.maybeFinalizeWorkcellCompile();
+          this.maybeDisposeDraco();
+          void this.maybeFinalizeWorkcellCompile();
           resolve();
         },
         (evt) => {
@@ -1529,78 +1792,163 @@ export class RobotStageSceneController {
             return;
           }
 
-          // Enclosed 360° room shadow, DoubleSide & procedural-wall PBR hygiene
+          // Enclosed 360° room shadow, FrontSide culling, MeshPhysicalMaterial -> MeshStandardMaterial downgrade & static PBR hygiene
           const patchedEnvMats = new Set<THREE.Material>();
+          const downgradedMats = new Map<THREE.MeshPhysicalMaterial, THREE.MeshStandardMaterial>();
+          const remapWorkcellMaterial = (m: THREE.Material, meshName: string): THREE.Material => {
+            if (!m) return m;
+            let out: THREE.Material = m;
+            if (m instanceof THREE.MeshPhysicalMaterial) {
+              const cached = downgradedMats.get(m);
+              if (cached) {
+                out = cached;
+              } else {
+                const std = downgradePhysicalToStandard(m);
+                downgradedMats.set(m, std);
+                out = std;
+              }
+            }
+            if (!shouldKeepDoubleSide(meshName, out.name) && out.side === THREE.DoubleSide) {
+              out.side = THREE.FrontSide;
+            }
+            if (
+              out instanceof THREE.MeshStandardMaterial &&
+              !patchedEnvMats.has(out) &&
+              out.name.replace(/\.\d+$/, '') === 'Mat_Wall_TechPanel'
+            ) {
+              patchedEnvMats.add(out);
+              // Matches Blender linear (0.024, 0.032, 0.042) -> sRGB #2b323a dark architectural slate
+              out.color.set('#2b323a');
+              out.metalness = 0.25;
+              out.roughness = 0.58;
+              out.envMapIntensity = 0.85;
+              out.needsUpdate = true;
+            }
+            return out;
+          };
+
+          const isUnderCartridge = (obj: THREE.Object3D): boolean => {
+            let cur: THREE.Object3D | null = obj;
+            while (cur && cur !== gltf.scene) {
+              if (cur.name.startsWith('Portfolio_Box_')) return true;
+              cur = cur.parent;
+            }
+            return false;
+          };
+
           gltf.scene.traverse((obj) => {
             if (!(obj instanceof THREE.Mesh)) return;
             const name = obj.name;
-            const isRoomShell = name === 'Studio_Cyclorama' || name.startsWith('LabRoom_');
             const isOpticalOrScan =
               name === 'Inspection_Hologram_Cone' ||
               name.startsWith('Pad_HoloRing_') ||
               name.startsWith('Pad_LaserBeam_') ||
               name.startsWith('Pickup_LaserBeam_') ||
               name === 'Monitor_LiveScanBar' ||
+              name === 'Monitor_ScanBar' ||
               name === 'PSU_LiveScanBar' ||
               name.includes('Hologram') ||
               name.includes('Grid') ||
               name.includes('Glow') ||
               name.includes('LED');
 
-            obj.castShadow = !isRoomShell && !isOpticalOrScan;
+            // Only moving cartridges cast shadows in the workcell; static room/desk/PSU/monitor/conveyor props never cast shadows
+            obj.castShadow = isUnderCartridge(obj) && !isOpticalOrScan;
             obj.receiveShadow = !isOpticalOrScan && !name.startsWith('LabRoom_Ceil');
 
-            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-            for (const m of mats) {
-              if (!m) continue;
-              if (isRoomShell && m.side === THREE.DoubleSide) {
-                m.side = THREE.FrontSide;
-              }
-              if (
-                m instanceof THREE.MeshStandardMaterial &&
-                !patchedEnvMats.has(m) &&
-                m.name.replace(/\.\d+$/, '') === 'Mat_Wall_TechPanel'
-              ) {
-                patchedEnvMats.add(m);
-                // Matches Blender linear (0.024, 0.032, 0.042) -> sRGB #2b323a dark architectural slate
-                m.color.set('#2b323a');
-                m.metalness = 0.25;
-                m.roughness = 0.58;
-                m.envMapIntensity = 0.85;
-                m.needsUpdate = true;
-              }
+            if (Array.isArray(obj.material)) {
+              obj.material = obj.material.map((m) => remapWorkcellMaterial(m, name));
+            } else if (obj.material) {
+              obj.material = remapWorkcellMaterial(obj.material, name);
             }
           });
+
+          // Dispose replaced MeshPhysicalMaterial instances
+          for (const oldPhys of downgradedMats.keys()) {
+            oldPhys.dispose();
+          }
 
           this.workcellRoot = gltf.scene;
           this.scene.add(gltf.scene);
 
           this.slatsGroup = gltf.scene.getObjectByName('Conveyor_Slats_Group') ?? null;
+          if (this.slatsGroup) {
+            mergeMeshesByMaterial(this.slatsGroup, {
+              castShadow: false,
+              receiveShadow: true,
+              namePrefix: 'Merged_Slats',
+            });
+          }
 
-          // Bind 5 portfolio cartridges + split lids
+          // Bind 5 portfolio cartridges + split lids, merge rigid sub-meshes, and cache local pick bounding boxes
           this.boxNodes.clear();
           this.lidNodes.clear();
-          this.boxMeshToId.clear();
+          this.boxPickBoxes.clear();
+          this.boxPickLocalBoxes.clear();
 
           for (const id of WORKCELL_MODULE_IDS) {
             const meta = WORKCELL_MODULE_NODE_MAP[id];
             const box = gltf.scene.getObjectByName(meta.nodeName);
             if (box) {
               this.boxNodes.set(id, box);
-              box.traverse((ch) => {
-                if (ch instanceof THREE.Mesh) {
-                  this.boxMeshToId.set(ch, id);
-                }
-              });
               const lid =
                 gltf.scene.getObjectByName(`${meta.nodeName}_Lid`) ??
                 box.getObjectByName(`${meta.nodeName}_Lid`) ??
                 null;
               if (lid) {
                 this.lidNodes.set(id, lid);
+                mergeMeshesByMaterial(lid, {
+                  castShadow: true,
+                  receiveShadow: true,
+                  namePrefix: `Merged_${meta.nodeName}_Lid`,
+                });
               }
+
+              mergeMeshesByMaterial(box, {
+                skipNode: (node) => node === lid || node.name.endsWith('_Lid'),
+                castShadow: true,
+                receiveShadow: true,
+                namePrefix: `Merged_${meta.nodeName}`,
+              });
+
+              // Compute exact local bounding box proxy inside `box` local space (handles rotation & parent transforms)
+              box.updateMatrixWorld(true);
+              const invBox = new THREE.Matrix4().copy(box.matrixWorld).invert();
+              const meshToBoxLocal = new THREE.Matrix4();
+              const meshBox = new THREE.Box3();
+              const localBox = new THREE.Box3();
+              box.traverse((ch) => {
+                if (!(ch instanceof THREE.Mesh) || !ch.geometry) return;
+                if (!ch.geometry.boundingBox) ch.geometry.computeBoundingBox();
+                if (!ch.geometry.boundingBox) return;
+                meshToBoxLocal.multiplyMatrices(invBox, ch.matrixWorld);
+                meshBox.copy(ch.geometry.boundingBox).applyMatrix4(meshToBoxLocal);
+                localBox.union(meshBox);
+              });
+              if (localBox.isEmpty()) {
+                this.boxPickLocalBoxes.set(
+                  id,
+                  new THREE.Box3(
+                    new THREE.Vector3(-0.025, -0.02, -0.025),
+                    new THREE.Vector3(0.025, 0.02, 0.025)
+                  )
+                );
+              } else {
+                localBox.expandByScalar(0.006);
+                this.boxPickLocalBoxes.set(id, localBox);
+              }
+              this.boxPickBoxes.set(id, new THREE.Box3());
             }
           }
+          this.boxPickDirty = true;
+
+          // Merge all remaining static non-animated workcell meshes grouped by material
+          mergeMeshesByMaterial(gltf.scene, {
+            skipNode: (node) => isAnimatedWorkcellNodeName(node.name),
+            castShadow: false,
+            receiveShadow: true,
+            namePrefix: 'Merged_WorkcellStatic',
+          });
 
           // Upgrade Inspection_Hologram_Cone with custom GLSL scanline Fresnel shader
           const hc = gltf.scene.getObjectByName('Inspection_Hologram_Cone') as
@@ -1699,9 +2047,11 @@ export class RobotStageSceneController {
 
           this.workcellProgress = 1;
           this.workcellLoaded = true;
+          this.shadowNeedsUpdate = true;
           this.syncVisibilityForState();
           this.syncLoadProgress(true);
-          this.maybeFinalizeWorkcellCompile();
+          this.maybeDisposeDraco();
+          void this.maybeFinalizeWorkcellCompile();
           resolve();
         },
         (evt) => {
@@ -1732,7 +2082,7 @@ export class RobotStageSceneController {
       .then(() => {
         if (!this.disposed) {
           this.aiPolicy.syncState(this.currentQ);
-          this.emitTelemetry();
+          this.emitTelemetry(true);
         }
       })
       .catch(() => {
@@ -1831,7 +2181,7 @@ export class RobotStageSceneController {
         this.loadProgress = this.robotRoot ? 0.35 : 0;
         this.syncLoadProgress(true);
         void Promise.all([this.ensureRobotLoaded(), this.ensureWorkcellLoaded()]).then(() => {
-          this.maybeFinalizeWorkcellCompile();
+          void this.maybeFinalizeWorkcellCompile();
         });
       }
     } else {
@@ -1849,7 +2199,7 @@ export class RobotStageSceneController {
       this.syncVisibilityForState();
     }
 
-    this.emitTelemetry();
+    this.emitTelemetry(true);
   }
 
   public selectWorkcellModule(moduleId: WorkcellModuleId | null): void {
@@ -1868,7 +2218,7 @@ export class RobotStageSceneController {
         this.activeModule = null;
         this.enterWorkcellStage('IDLE');
       }
-      this.emitTelemetry();
+      this.emitTelemetry(true);
       return;
     }
 
@@ -1892,7 +2242,7 @@ export class RobotStageSceneController {
       this.queuedModule = null;
       this.startPickingModule(moduleId);
     }
-    this.emitTelemetry();
+    this.emitTelemetry(true);
   }
 
   private computeCurrentAiErrorMm(): number {
@@ -1922,7 +2272,7 @@ export class RobotStageSceneController {
       }
     }
     this.syncVisibilityForState();
-    this.emitTelemetry();
+    this.emitTelemetry(true);
   }
 
   public setAiMode(mode: AiControlMode): void {
@@ -1931,14 +2281,14 @@ export class RobotStageSceneController {
       void this.ensureAiLoaded();
       this.aiPolicy.syncState(this.currentQ);
     }
-    this.emitTelemetry();
+    this.emitTelemetry(true);
   }
 
   public setAiTargetMm(xyz: Vec3Tuple): void {
     this.aiTargetMm = [xyz[0], xyz[1], xyz[2]];
     if (this.aiActive) {
       this.aiErrorMm = this.computeCurrentAiErrorMm();
-      this.emitTelemetry();
+      this.emitTelemetry(true);
     }
   }
 
@@ -2005,6 +2355,23 @@ export class RobotStageSceneController {
 
   private onControlsStart = (): void => {
     this.userOrbiting = true;
+    this.userDragging = true;
+    this.lastInteractionMs = performance.now();
+  };
+
+  private onControlsEnd = (): void => {
+    this.userDragging = false;
+    this.lastInteractionMs = performance.now();
+  };
+
+  private onCanvasPointerDown = (): void => {
+    this.userDragging = true;
+    this.lastInteractionMs = performance.now();
+  };
+
+  private onCanvasPointerUp = (): void => {
+    this.userDragging = false;
+    this.lastInteractionMs = performance.now();
   };
 
   private onWindowPointerMove = (ev: PointerEvent): void => {
@@ -2020,19 +2387,54 @@ export class RobotStageSceneController {
     this.pointerNormY = 0;
   };
 
-  private pickWorkcellModuleUnderPointer(): WorkcellModuleId | null {
-    if (this.mode !== 'workcell' || this.aiActive || this.boxMeshToId.size === 0) return null;
-    const targets = Array.from(this.boxMeshToId.keys());
-    this.raycaster.setFromCamera(this.rayPointer, this.camera);
-    const hits = this.raycaster.intersectObjects(targets, false);
-    if (hits.length > 0) {
-      return this.boxMeshToId.get(hits[0].object) ?? null;
+  private syncBoxPickBoxes(): void {
+    if (!this.boxPickDirty) return;
+    this.boxPickDirty = false;
+    for (const id of WORKCELL_MODULE_IDS) {
+      const box = this.boxNodes.get(id);
+      const localBox = this.boxPickLocalBoxes.get(id);
+      const worldBox = this.boxPickBoxes.get(id);
+      if (!box || !localBox || !worldBox) continue;
+      if (!box.visible) {
+        worldBox.makeEmpty();
+        continue;
+      }
+      box.updateMatrixWorld(true);
+      worldBox.copy(localBox).applyMatrix4(box.matrixWorld);
     }
-    return null;
+  }
+
+  private pickWorkcellModuleUnderPointer(): WorkcellModuleId | null {
+    if (this.mode !== 'workcell' || this.aiActive || this.boxPickBoxes.size === 0) return null;
+    this.syncBoxPickBoxes();
+    this.raycaster.setFromCamera(this.rayPointer, this.camera);
+    const ray = this.raycaster.ray;
+    let bestId: WorkcellModuleId | null = null;
+    let bestDistSq = Infinity;
+
+    for (const id of WORKCELL_MODULE_IDS) {
+      const aabb = this.boxPickBoxes.get(id);
+      if (!aabb || aabb.isEmpty()) continue;
+      const hit = ray.intersectBox(aabb, this.tmpRayHit);
+      if (hit) {
+        const dSq = hit.distanceToSquared(ray.origin);
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestId = id;
+        }
+      }
+    }
+    return bestId;
   }
 
   private onCanvasPointerMove = (ev: PointerEvent): void => {
     if (this.mode !== 'workcell') return;
+    const now = performance.now();
+    this.lastInteractionMs = now;
+    // Skip raycasting while orbiting/dragging and throttle to ~16 Hz (62 ms)
+    if (this.userDragging || now - this.lastRaycastMs < 62) return;
+    this.lastRaycastMs = now;
+
     const rect = this.renderer.domElement.getBoundingClientRect();
     this.rayPointer.x = ((ev.clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1;
     this.rayPointer.y = -((ev.clientY - rect.top) / Math.max(rect.height, 1)) * 2 + 1;
@@ -2303,13 +2705,26 @@ export class RobotStageSceneController {
         alphaOff += 2;
 
         vertexCount += 2;
+        if (vertexCount >= this.latticeMaxSegments * 2) break;
       }
+      if (vertexCount >= this.latticeMaxSegments * 2) break;
     }
 
     this.latticeLineGeo.setDrawRange(0, vertexCount);
-    this.latticeLinePosAttr.needsUpdate = true;
-    this.latticeLineColAttr.needsUpdate = true;
-    this.latticeLineAlphaAttr.needsUpdate = true;
+    const lineFloatCount = vertexCount * 3;
+    if (lineFloatCount > 0) {
+      this.latticeLinePosAttr.clearUpdateRanges();
+      this.latticeLinePosAttr.addUpdateRange(0, lineFloatCount);
+      this.latticeLinePosAttr.needsUpdate = true;
+
+      this.latticeLineColAttr.clearUpdateRanges();
+      this.latticeLineColAttr.addUpdateRange(0, lineFloatCount);
+      this.latticeLineColAttr.needsUpdate = true;
+
+      this.latticeLineAlphaAttr.clearUpdateRanges();
+      this.latticeLineAlphaAttr.addUpdateRange(0, vertexCount);
+      this.latticeLineAlphaAttr.needsUpdate = true;
+    }
   }
 
   private stepEditorialMode(dt: number, nowSec: number): number {
@@ -2502,6 +2917,7 @@ export class RobotStageSceneController {
     const targetPadLight = isInspecting ? 1.85 * glowAmt : 0.18;
     this.padUplight.color.set(activeMeta && glowAmt > 0.05 ? accentHex : '#5ce1ff');
     this.padUplight.intensity += (targetPadLight - this.padUplight.intensity) * Math.min(1, dt * 8);
+    this.padUplight.visible = this.padUplight.intensity >= 0.05;
 
     // 4. Pickup Bay Dynamic PointLight (amber idle -> cyan lock-on flash -> energized amber grasp)
     let pickupColor = LED_AMBER;
@@ -2516,6 +2932,7 @@ export class RobotStageSceneController {
     this.pickupBayLight.color.lerp(pickupColor, Math.min(1, dt * 10));
     this.pickupBayLight.intensity +=
       (pickupIntensity - this.pickupBayLight.intensity) * Math.min(1, dt * 10);
+    this.pickupBayLight.visible = this.pickupBayLight.intensity >= 0.05;
 
     // 5. Pickup Bay Laser Beams (Pickup_LaserBeam_+0.014 / -0.014)
     for (let i = 0; i < this.pickupLaserMats.length; i += 1) {
@@ -2802,6 +3219,7 @@ export class RobotStageSceneController {
         lid.rotation.z = openAmt * 0.22;
       }
     }
+    this.boxPickDirty = true;
 
     // Update all synchronized Workcell v2 lighting, hologram, lasers, chevrons, beacons & scan bars
     this.updateWorkcellSyncedEffects(dt, nowSec);
@@ -2844,22 +3262,33 @@ export class RobotStageSceneController {
     return 1.0;
   }
 
-  private emitTelemetry(): void {
+  private emitTelemetry(force = false): void {
     const tcpM = computeFkTcp(this.currentQ, L4_TCP);
+    const q0 = Number(radToDeg(this.currentQ[0]).toFixed(1));
+    const q1 = Number(radToDeg(this.currentQ[1]).toFixed(1));
+    const q2 = Number(radToDeg(this.currentQ[2]).toFixed(1));
+    const q3 = Number(radToDeg(this.currentQ[3]).toFixed(1));
+    const gripperMm = Number(alphaRadToGripperMm(this.currentAlpha).toFixed(1));
+    const alphaDeg = Number(radToDeg(this.currentAlpha).toFixed(1));
+    const tcp0 = Math.round(tcpM[0] * 1000);
+    const tcp1 = Math.round(tcpM[1] * 1000);
+    const tcp2 = Math.round(tcpM[2] * 1000);
+    const aiErr = Number(this.aiErrorMm.toFixed(1));
+    const fps = Math.round(this.fpsSmooth);
+    // Only track FPS in change signature where UI displays it (AI Lab & Classic); keeps Workcell IDLE at true 0 Hz
+    const fpsSig = this.aiActive || this.mode !== 'workcell' ? fps : 0;
+
+    const sig = `${q0}|${q1}|${q2}|${q3}|${gripperMm}|${alphaDeg}|${tcp0}|${tcp1}|${tcp2}|${this.activeSection}|${this.mode}|${this.workcellPhaseLabel}|${this.activeModule ?? ''}|${this.aiActive ? 1 : 0}|${this.aiMode}|${this.aiTargetMm[0]},${this.aiTargetMm[1]},${this.aiTargetMm[2]}|${aiErr}|${this.loadProgress.toFixed(2)}|${this.loadStage}|${this.isReady ? 1 : 0}|${this.workcellLoaded ? 1 : 0}|${this.workcellReadyToEnter ? 1 : 0}|${fpsSig}|${this.tier}`;
+    if (!force && sig === this.lastTelemetrySig) {
+      return;
+    }
+    this.lastTelemetrySig = sig;
+
     const snapshot: TelemetrySnapshot = {
-      qDeg: [
-        Number(radToDeg(this.currentQ[0]).toFixed(1)),
-        Number(radToDeg(this.currentQ[1]).toFixed(1)),
-        Number(radToDeg(this.currentQ[2]).toFixed(1)),
-        Number(radToDeg(this.currentQ[3]).toFixed(1)),
-      ],
-      gripperMm: Number(alphaRadToGripperMm(this.currentAlpha).toFixed(1)),
-      alphaDeg: Number(radToDeg(this.currentAlpha).toFixed(1)),
-      tcpMm: [
-        Math.round(tcpM[0] * 1000),
-        Math.round(tcpM[1] * 1000),
-        Math.round(tcpM[2] * 1000),
-      ],
+      qDeg: [q0, q1, q2, q3],
+      gripperMm,
+      alphaDeg,
+      tcpMm: [tcp0, tcp1, tcp2],
       activeSection: this.activeSection,
       mode: this.mode,
       workcellPhase: this.workcellPhaseLabel,
@@ -2867,13 +3296,13 @@ export class RobotStageSceneController {
       aiActive: this.aiActive,
       aiMode: this.aiMode,
       aiTargetMm: [...this.aiTargetMm],
-      aiErrorMm: Number(this.aiErrorMm.toFixed(1)),
+      aiErrorMm: aiErr,
       loadProgress: this.loadProgress,
       loadStage: this.loadStage,
       isReady: this.isReady,
       workcellLoaded: this.workcellLoaded,
       workcellReadyToEnter: this.workcellReadyToEnter,
-      fps: Math.round(this.fpsSmooth),
+      fps,
       tier: this.tier,
     };
     this.callbacks.onTelemetry(snapshot);
@@ -2892,15 +3321,34 @@ export class RobotStageSceneController {
 
     this.rafId = requestAnimationFrame(this.tick);
 
+    // Adaptive FPS: 30 FPS during Workcell IDLE & on mobile/tier2; ramp back to 60 FPS on interaction, animation, or AI Lab
+    const isInteractiveOrActive =
+      this.userDragging ||
+      now - this.lastInteractionMs < 1200 ||
+      (this.mode === 'workcell' && (this.workcellStage !== 'IDLE' || this.aiActive));
+    const use30Fps =
+      !isInteractiveOrActive &&
+      ((this.mode === 'workcell' &&
+        this.workcellStage === 'IDLE' &&
+        !this.aiActive &&
+        this.workcellReadyToEnter) ||
+        this.tier === 'tier2' ||
+        this.viewportWidth < MOBILE_BREAKPOINT);
+    const minFrameMs = use30Fps ? 32.0 : 0;
+    if (minFrameMs > 0 && now - this.lastRenderMs < minFrameMs) {
+      return;
+    }
+    this.lastRenderMs = now;
+
     const rawDtMs = Math.max(1, now - this.prevTime);
     const dt = Math.min(0.05, rawDtMs / 1000);
     this.prevTime = now;
     this.elapsed += dt;
 
-    // Moving-average FPS & automatic shadow downgrade guardrail (> 28ms for 2s)
+    // Moving-average FPS & automatic shadow downgrade guardrail (> 28ms for 2s when targeting 60 FPS)
     const instFps = 1000 / Math.min(rawDtMs, 250);
     this.fpsSmooth += (instFps - this.fpsSmooth) * 0.08;
-    if (!this.shadowDowngraded) {
+    if (!this.shadowDowngraded && !use30Fps) {
       if (rawDtMs > 28) {
         this.slowFrameSeconds += dt;
         if (this.slowFrameSeconds > 2.0) {
@@ -2918,7 +3366,25 @@ export class RobotStageSceneController {
         : this.stepEditorialMode(dt, this.elapsed);
 
     this.updateLighting(dt, darkLabBlend);
-    this.updateLatticeGeometry(this.elapsed);
+
+    // Throttle lattice buffer uploads to ~20 Hz (or immediately on theme/palette change)
+    if (this.latticeGroup.visible) {
+      const palKey = `${this.theme}|${this.mode}`;
+      this.latticeAccum += dt;
+      if (this.latticeAccum >= 0.05 || palKey !== this.lastLatticePaletteKey) {
+        this.latticeAccum = 0;
+        this.lastLatticePaletteKey = palKey;
+        this.updateLatticeGeometry(this.elapsed);
+      }
+    }
+
+    // Only regenerate shadow map when robot joints, gripper, active cartridge, or conveyor actually moved
+    const shadowKey = `${this.mode}|${this.currentQ[0].toFixed(3)},${this.currentQ[1].toFixed(3)},${this.currentQ[2].toFixed(3)},${this.currentQ[3].toFixed(3)}|${this.currentAlpha.toFixed(3)}|${this.conveyorOffset.toFixed(3)}|${this.lidOpenAmount.toFixed(2)}|${this.activeModule ?? ''}|${this.workcellStage}`;
+    if (this.shadowNeedsUpdate || shadowKey !== this.prevShadowKey) {
+      this.prevShadowKey = shadowKey;
+      this.shadowNeedsUpdate = false;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
 
     try {
       this.renderer.render(this.scene, this.camera);
@@ -2939,15 +3405,15 @@ export class RobotStageSceneController {
         this.loadStage = 'ready';
         this.loadProgress = 1;
         this.lastEmittedLoadProgress = 1;
-        this.emitTelemetry();
+        this.emitTelemetry(true);
       }
     }
 
-    // Throttled 12 Hz (~83 ms) telemetry callback outside React render loop
+    // Throttled 5 Hz (200 ms) telemetry emission; 0 Hz when values are unchanged
     this.telemetryAccum += dt;
-    if (this.telemetryAccum >= 0.083) {
+    if (this.telemetryAccum >= 0.2) {
       this.telemetryAccum = 0;
-      this.emitTelemetry();
+      this.emitTelemetry(false);
     }
   };
 
@@ -2985,14 +3451,20 @@ export class RobotStageSceneController {
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
 
     const canvas = this.renderer.domElement;
+    canvas.removeEventListener('pointerdown', this.onCanvasPointerDown);
+    window.removeEventListener('pointerup', this.onCanvasPointerUp);
     canvas.removeEventListener('pointermove', this.onCanvasPointerMove);
     canvas.removeEventListener('click', this.onCanvasClick);
     canvas.removeEventListener('webglcontextlost', this.onWebglContextLost);
     canvas.removeEventListener('webglcontextrestored', this.onWebglContextRestored);
 
     this.controls.removeEventListener('start', this.onControlsStart);
+    this.controls.removeEventListener('end', this.onControlsEnd);
     this.controls.dispose();
-    this.dracoLoader.dispose();
+    if (!this.dracoDisposed) {
+      this.dracoDisposed = true;
+      this.dracoLoader.dispose();
+    }
 
     disposeObjectTree(this.scene);
 

@@ -12,7 +12,7 @@ import {
   RobotStageProvider,
 } from "@/components/robotics/RobotArmStage";
 import RobotTelemetryHUD from "@/components/robotics/RobotTelemetryHUD";
-import WorkcellLabDrawer from "@/components/robotics/WorkcellLabDrawer";
+import WorkcellLabDrawerHost from "@/components/robotics/WorkcellLabDrawerHost";
 
 const newsreader = Newsreader({
   variable: "--font-newsreader",
@@ -106,7 +106,7 @@ export default function RootLayout({
               <RobotArmStageCanvas />
               {children}
               <RobotTelemetryHUD />
-              <WorkcellLabDrawer />
+              <WorkcellLabDrawerHost />
               <WorkcellSplashScreen />
             </RobotStageProvider>
           </SWRProvider>

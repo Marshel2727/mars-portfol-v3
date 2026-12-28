@@ -1,4 +1,4 @@
-const CACHE_NAME = 'marshel-portfolio-cache-v6';
+const CACHE_NAME = 'marshel-portfolio-cache-v7';
 const urlsToCache = [
   '/manifest.json',
   '/brand/marshel-logo-sm-v1.webp',
@@ -7,9 +7,36 @@ const urlsToCache = [
   '/brand/marshel-icon-512-v1.png',
 ];
 
+const NO_STORE_API_PREFIXES = [
+  '/api/auth',
+  '/api/messages',
+  '/api/vps',
+  '/api/health',
+];
+
+const CACHE_FIRST_PREFIXES = [
+  '/_next/static/',
+  '/models/',
+  '/draco/',
+  '/brand/',
+  '/images/',
+];
+
 const isCacheableResponse = (response) => (
   response && response.status === 200 && response.type === 'basic'
 );
+
+const cacheFirst = async (request) => {
+  const cachedResponse = await caches.match(request);
+  if (cachedResponse) return cachedResponse;
+
+  const response = await fetch(request);
+  if (isCacheableResponse(response)) {
+    const cache = await caches.open(CACHE_NAME);
+    await cache.put(request, response.clone());
+  }
+  return response;
+};
 
 const networkFirst = async (request) => {
   try {
@@ -75,13 +102,15 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
   const isPrivateRoute = url.pathname.startsWith('/admin') || url.pathname.startsWith('/login');
-  const isStaticAsset = (
-    url.pathname.startsWith('/_next/static/') ||
-    ['font', 'image', 'script', 'style'].includes(event.request.destination)
-  );
 
   if (url.pathname.startsWith('/api/')) {
-    event.respondWith(fetch(event.request, { cache: 'no-store' }));
+    const isSensitiveApi = NO_STORE_API_PREFIXES.some((prefix) => url.pathname.startsWith(prefix));
+    if (isSensitiveApi) {
+      event.respondWith(fetch(event.request, { cache: 'no-store' }));
+    } else {
+      // Let public GET /api/* honor HTTP ETag / 304 and shared proxy cache
+      event.respondWith(fetch(event.request));
+    }
     return;
   }
 
@@ -90,11 +119,18 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  const isCacheFirstAsset = CACHE_FIRST_PREFIXES.some((prefix) => url.pathname.startsWith(prefix));
+  if (isCacheFirstAsset) {
+    event.respondWith(cacheFirst(event.request));
+    return;
+  }
+
   if (event.request.mode === 'navigate') {
     event.respondWith(networkFirst(event.request));
     return;
   }
 
+  const isStaticAsset = ['font', 'image', 'script', 'style'].includes(event.request.destination);
   if (isStaticAsset) {
     event.respondWith(staleWhileRevalidate(event));
   }

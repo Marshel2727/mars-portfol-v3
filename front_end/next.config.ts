@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
 const backendInternalUrl = (process.env.BACKEND_INTERNAL_URL || (process.env.NODE_ENV === "development" ? "http://127.0.0.1:5000" : "")).replace(/\/$/, "");
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   reactCompiler: true,
   skipTrailingSlashRedirect: true,
   async headers() {
@@ -29,6 +30,18 @@ const nextConfig: NextConfig = {
       },
       {
         source: "/models/:path*",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+        ],
+      },
+      {
+        source: "/draco/:path*",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+        ],
+      },
+      {
+        source: "/images/:path*",
         headers: [
           { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
         ],

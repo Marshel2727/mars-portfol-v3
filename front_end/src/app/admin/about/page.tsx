@@ -76,7 +76,7 @@ function AboutProfileForm({ profile, onSaved }: { profile: AboutProfile; onSaved
         </div>
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
           <img
-            src={imagePreview || (profile.profile_image_url ? getImageUrl(profile.profile_image_url) : "/mars-porto-logo.png")}
+            src={imagePreview || (profile.profile_image_url ? getImageUrl(profile.profile_image_url) : "/brand/marshel-logo-v1.webp")}
             alt="Preview foto profil"
             className="aspect-[4/5] w-36 rounded-lg border border-editorial-line bg-editorial-paper-deep object-cover"
           />

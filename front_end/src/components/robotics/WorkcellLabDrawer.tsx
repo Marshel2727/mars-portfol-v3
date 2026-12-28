@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useMemo } from "react";
 import useSWR from "swr";
 
-import { useRobotStage } from "@/components/robotics/RobotArmStage";
+import { useRobotStage, useRobotTelemetry } from "@/components/robotics/RobotArmStage";
 import { safePublicHref } from "@/lib/publicLinks";
 import { WORKCELL_MODULE_NODE_MAP } from "@/lib/robotics/choreography";
 import type { WorkcellModuleId } from "@/lib/robotics/types";
@@ -95,8 +95,8 @@ function isEditableElement(target: EventTarget | null): boolean {
 export default function WorkcellLabDrawer() {
   const pathname = usePathname();
   const isHomePage = pathname === "/";
+  const telemetry = useRobotTelemetry();
   const {
-    telemetry,
     mode,
     closeWorkcell,
     selectWorkcellModule,
@@ -114,26 +114,44 @@ export default function WorkcellLabDrawer() {
   } = useRobotStage();
 
   const isOpen = mode === "workcell";
+  const activeModule = telemetry.activeModule;
+  const activeMeta = activeModule ? WORKCELL_MODULE_NODE_MAP[activeModule] : null;
+  const showDrawer = aiActive || activeModule !== null;
+  const errorWithinThreshold = telemetry.aiErrorMm < 5.0;
 
-  // Pull live portfolio data via SWR (shared cache with PublicDataProvider, resilient when API is offline)
-  const { data: profile } = useSWR(isOpen ? "/about/" : null, getAboutProfile, {
+  // Gate all 5 SWR calls on active drawer + matching module tab (0 premature API calls on '/' boot)
+  const shouldFetchAbout = isOpen && showDrawer && !aiActive && activeModule === "about";
+  const shouldFetchProjects = isOpen && showDrawer && !aiActive && activeModule === "projects";
+  const shouldFetchSkills = isOpen && showDrawer && !aiActive && activeModule === "skills";
+  const shouldFetchCertificates = isOpen && showDrawer && !aiActive && activeModule === "robot";
+  const shouldFetchSiteContent =
+    isOpen &&
+    showDrawer &&
+    !aiActive &&
+    (activeModule === "about" || activeModule === "skills" || activeModule === "contact");
+
+  const { data: profile } = useSWR(shouldFetchAbout ? "/about/" : null, getAboutProfile, {
     shouldRetryOnError: false,
+    revalidateIfStale: false,
   });
-  const { data: projectsData } = useSWR(isOpen ? "/projects/" : null, getAllProjects, {
+  const { data: projectsData } = useSWR(
+    shouldFetchProjects ? "/projects/" : null,
+    getAllProjects,
+    { shouldRetryOnError: false, revalidateIfStale: false }
+  );
+  const { data: skillsData } = useSWR(shouldFetchSkills ? "/skills/" : null, getAllSkill, {
     shouldRetryOnError: false,
-  });
-  const { data: skillsData } = useSWR(isOpen ? "/skills/" : null, getAllSkill, {
-    shouldRetryOnError: false,
+    revalidateIfStale: false,
   });
   const { data: certificatesData } = useSWR(
-    isOpen ? "/certificates/" : null,
+    shouldFetchCertificates ? "/certificates/" : null,
     getAllCertificates,
-    { shouldRetryOnError: false }
+    { shouldRetryOnError: false, revalidateIfStale: false }
   );
   const { data: siteContentRecord } = useSWR(
-    isOpen ? "/site-content/" : null,
+    shouldFetchSiteContent ? "/site-content/" : null,
     getSiteContent,
-    { shouldRetryOnError: false }
+    { shouldRetryOnError: false, revalidateIfStale: false }
   );
 
   const siteContent = useMemo(
@@ -241,11 +259,6 @@ export default function WorkcellLabDrawer() {
   if (!isOpen) {
     return null;
   }
-
-  const activeModule = telemetry.activeModule;
-  const activeMeta = activeModule ? WORKCELL_MODULE_NODE_MAP[activeModule] : null;
-  const showDrawer = aiActive || activeModule !== null;
-  const errorWithinThreshold = telemetry.aiErrorMm < 5.0;
 
   const fullName = profile?.full_name?.trim() || "Marshel Andhino S. G";
   const headline =

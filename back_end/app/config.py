@@ -20,6 +20,12 @@ def db_uri():
 class Config():
     SQLALCHEMY_DATABASE_URI = db_uri()
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    SQLALCHEMY_ENGINE_OPTIONS = {
+        'pool_pre_ping': True,
+        'pool_recycle': 280,
+        'pool_size': 4,
+        'max_overflow': 4,
+    }
 
     JWT_SECRET_KEY = os.environ['JWT_SECRET_KEY']
     JWT_ACCESS_TOKEN_EXPIRES = timedelta(hours=int(os.getenv('JWT_ACCESS_TOKEN_EXPIRES_HOURS', '8')))
@@ -50,13 +56,17 @@ def db_connection():
     delay = int(os.getenv('DB_CONNECT_DELAY', '3'))
 
     for attempt in range(1, retries + 1):
+        engine = None
         try:
             engine = create_engine(uri, pool_pre_ping=True)
             with engine.connect():
                 print('database berhasil terkoneksi')
-            return engine
+            return
         except OperationalError as e:
             if attempt == retries:
                 raise RuntimeError(f'Database gagal terkoneksi setelah {retries} percobaan: {e}') from e
             print(f'Database belum siap, mencoba lagi ({attempt}/{retries})...')
             time.sleep(delay)
+        finally:
+            if engine is not None:
+                engine.dispose()

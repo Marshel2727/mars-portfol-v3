@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-import { useRobotStage } from "@/components/robotics/RobotArmStage";
+import { useRobotStage, useRobotTelemetry } from "@/components/robotics/RobotArmStage";
 import type { WorkcellLoadStage } from "@/lib/robotics/types";
 
 const MIN_DISPLAY_MS = 600;
@@ -29,7 +29,8 @@ function getStageLabel(stage: WorkcellLoadStage): string {
 
 export default function WorkcellSplashScreen() {
   const pathname = usePathname();
-  const { telemetry, is3DEnabled } = useRobotStage();
+  const telemetry = useRobotTelemetry();
+  const { is3DEnabled } = useRobotStage();
 
   const [phase, setPhase] = useState<"loading" | "closing">("loading");
   const [dismissed, setDismissed] = useState(false);

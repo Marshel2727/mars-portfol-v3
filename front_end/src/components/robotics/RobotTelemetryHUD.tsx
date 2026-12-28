@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 
-import { useRobotStage } from "@/components/robotics/RobotArmStage";
+import { useRobotStage, useRobotTelemetry } from "@/components/robotics/RobotArmStage";
 
 function isHiddenPath(pathname: string | null): boolean {
   if (!pathname) return false;
@@ -31,8 +31,8 @@ function formatTcpCompact(tcpMm: [number, number, number]): string {
 export default function RobotTelemetryHUD() {
   const pathname = usePathname();
   const isClassicHome = pathname === "/classic";
+  const telemetry = useRobotTelemetry();
   const {
-    telemetry,
     mode,
     openWorkcell,
     audioMuted,

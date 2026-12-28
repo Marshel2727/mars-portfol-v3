@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { useRobotStage } from "@/components/robotics/RobotArmStage";
+import { useRobotStage, useRobotTelemetry } from "@/components/robotics/RobotArmStage";
 
 import { useSiteContent } from "./SiteContentProvider";
 
@@ -19,8 +19,8 @@ export default function TelemetryWidget({
   variant?: "compact" | "default";
 }) {
   const content = useSiteContent().home.telemetry;
+  const telemetry = useRobotTelemetry();
   const {
-    telemetry,
     openWorkcell,
     audioMuted,
     toggleAudio,

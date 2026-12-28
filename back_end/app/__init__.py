@@ -73,9 +73,9 @@ def create_app(test_config=None):
                response.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, private'
                response.headers['Pragma'] = 'no-cache'
                response.headers['Expires'] = '0'
+               response.vary.add('Cookie')
 
           response.headers['X-Content-Type-Options'] = 'nosniff'
-          response.vary.add('Cookie')
           response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
           return response
 

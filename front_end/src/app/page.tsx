@@ -10,8 +10,22 @@ export default async function Page() {
     "/certificates/",
   ]);
   return (
-    <PublicDataProvider fallback={fallback}>
-      <WorkcellHomeShell />
-    </PublicDataProvider>
+    <>
+      <link
+        rel="preload"
+        href="/models/robot-arm-v1.opt.glb"
+        as="fetch"
+        crossOrigin="anonymous"
+      />
+      <link
+        rel="preload"
+        href="/models/workcell-env-v1.opt.glb"
+        as="fetch"
+        crossOrigin="anonymous"
+      />
+      <PublicDataProvider fallback={fallback}>
+        <WorkcellHomeShell />
+      </PublicDataProvider>
+    </>
   );
 }

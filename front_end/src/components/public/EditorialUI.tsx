@@ -11,7 +11,6 @@ import SocialLinks from "./SocialLinks";
 import { SiteContentProvider, useSiteContent } from "./SiteContentProvider";
 import { useRobotStage } from "@/components/robotics/RobotArmStage";
 import { ThemeToggle } from "@/components/theme/ThemeToggle";
-import { REPLAY_INTRO_EVENT } from "@/components/intro/IntroGate";
 import { getImageUrl } from "@/lib/utils";
 import { getAboutProfile } from "@/services/about";
 import { Project } from "@/types";
@@ -71,15 +70,14 @@ export function PublicNavbar() {
       <ScrollProgressBar />
       <div className="editorial-shell site-header__inner">
         <div className="brand-wrap">
-          <button
-            type="button"
+          <Link
+            href="/"
             className="brand__logo-btn"
-            aria-label="Putar animasi 3D logo"
-            title="Klik untuk memutar animasi 3D"
-            onClick={() => window.dispatchEvent(new Event(REPLAY_INTRO_EVENT))}
+            aria-label="Kembali ke beranda 3D Workcell Marshel"
+            title="Beranda 3D Workcell"
           >
             <Image className="brand__logo" src="/brand/marshel-logo-sm-v1.webp" alt="" width={40} height={40} unoptimized />
-          </button>
+          </Link>
           <Link className="brand brand--with-logo" href="/" aria-label={content.global.brand_aria_label}>
             <span className="brand__text">{content.global.brand_name} <span className="brand--desktop">{content.global.brand_descriptor}</span></span>
           </Link>

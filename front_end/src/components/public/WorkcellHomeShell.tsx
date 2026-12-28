@@ -1,17 +1,22 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import useSWR from "swr";
 
-import HomeContent from "@/components/public/HomeContent";
 import { useRobotStage } from "@/components/robotics/RobotArmStage";
 import { DEFAULT_SITE_CONTENT } from "@/lib/siteContent";
 import { getAboutProfile } from "@/services/about";
+
+const HomeContent = dynamic(() => import("@/components/public/HomeContent"), {
+  ssr: false,
+});
 
 export default function WorkcellHomeShell() {
   const { is3DEnabled } = useRobotStage();
   const { data: profile } = useSWR("/about/", getAboutProfile, {
     shouldRetryOnError: false,
+    revalidateIfStale: false,
   });
 
   if (!is3DEnabled) {

@@ -87,7 +87,6 @@ export interface TelemetrySnapshot {
 }
 
 export interface RobotStageContextValue {
-  telemetry: TelemetrySnapshot;
   mode: RobotStageMode;
   setMode: (mode: RobotStageMode) => void;
   openWorkcell: (moduleId?: WorkcellModuleId) => void;

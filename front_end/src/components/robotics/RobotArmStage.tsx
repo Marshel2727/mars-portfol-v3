@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -18,8 +19,12 @@ import { SECTION_ORDER } from "@/lib/robotics/choreography";
 import { clamp } from "@/lib/robotics/kinematics";
 import { clampAiTargetMm, sampleSafeAiTargetMm } from "@/lib/robotics/reachAiPolicy";
 import {
+  patchTelemetry,
+  publishTelemetry,
+  useRobotTelemetry,
+} from "@/lib/robotics/telemetryStore";
+import {
   DEFAULT_AI_TARGET_MM,
-  DEFAULT_TELEMETRY_SNAPSHOT,
   type AiControlMode,
   type RobotSectionId,
   type RobotStageContextValue,
@@ -32,6 +37,8 @@ import {
 
 import type { RobotStageSceneController, StageRouteVariant } from "./robotStageScene";
 import RobotStaticFallback from "./RobotStaticFallback";
+
+export { useRobotTelemetry };
 
 type ConnectionInfo = { saveData?: boolean; effectiveType?: string };
 
@@ -128,8 +135,10 @@ interface SyncedStageState {
 
 interface InternalStageContextValue extends RobotStageContextValue {
   tier: RobotTier;
+  tierReady: boolean;
   reducedMotion: boolean;
   isPrivate: boolean;
+  isStageRoute: boolean;
   routeVariant: StageRouteVariant;
   registerController: (controller: RobotStageSceneController | null) => void;
   pushTelemetry: (snapshot: TelemetrySnapshot) => void;
@@ -143,12 +152,14 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const isPrivate = isPrivatePath(pathname);
   const isHomeWorkcell = pathname === "/";
+  const isStageRoute = pathname === "/" || pathname === "/classic";
   const routeVariant: StageRouteVariant = pathname === "/classic" ? "editorial" : "ambient";
 
   const controllerRef = useRef<RobotStageSceneController | null>(null);
   const prevPathnameRef = useRef<string | null>(pathname);
 
   const [tier, setTier] = useState<RobotTier>("tier1");
+  const [tierReady, setTierReady] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [forced3D, setForced3D] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
@@ -162,10 +173,6 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
   const [aiActiveState, setAiActiveState] = useState(false);
   const [aiMode, setAiModeState] = useState<AiControlMode>("ppo");
   const [aiTargetMm, setAiTargetMmState] = useState<Vec3Tuple>([...DEFAULT_AI_TARGET_MM]);
-  const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(() => ({
-    ...DEFAULT_TELEMETRY_SNAPSHOT,
-    mode: pathname === "/" && !isPrivatePath(pathname) ? "workcell" : "editorial",
-  }));
 
   const is3DEnabled = !isPrivate && !webglFailed && (tier !== "tier3" || forced3D);
   const mode: RobotStageMode =
@@ -197,26 +204,37 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
     };
   }, [mode, selectedModule, audioMuted, instantMode, aiActive, aiMode, aiTargetMm, routeVariant]);
 
-  // Detect client hardware/network/motion tier asynchronously via rAF (matching ThemeProvider)
-  useEffect(() => {
-    const applyDetected = () => {
+  // Synchronously detect client tier BEFORE WebGL mount effect runs (eliminates mobile double-mount & tier3 chunk download)
+  useLayoutEffect(() => {
+    const applyDetected = (isInit: boolean) => {
       const detected = detectClientTier();
       setTier(detected.tier);
       setReducedMotion(detected.reducedMotion);
       if (detected.reducedMotion) {
         setInstantMode(true);
       }
-      setTelemetry((prev) => (prev.tier === detected.tier ? prev : { ...prev, tier: detected.tier }));
+      setTierReady(true);
+      if (isInit) {
+        patchTelemetry({
+          tier: detected.tier,
+          mode: pathname === "/" && !isPrivatePath(pathname) ? "workcell" : "editorial",
+        });
+      } else {
+        patchTelemetry({ tier: detected.tier });
+      }
     };
 
-    const rafId = window.requestAnimationFrame(applyDetected);
+    const handleMotionChange = () => applyDetected(false);
+
+    applyDetected(true);
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-    motionQuery.addEventListener("change", applyDetected);
+    motionQuery.addEventListener("change", handleMotionChange);
 
     return () => {
-      window.cancelAnimationFrame(rafId);
-      motionQuery.removeEventListener("change", applyDetected);
+      motionQuery.removeEventListener("change", handleMotionChange);
     };
+    // Run once on mount + react to motion preference changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Synchronize Mode B <-> Mode A cleanly on client-side SPA navigation while keeping 1 WebGL context
@@ -229,9 +247,7 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
       ctrl?.setMode("workcell");
       const rafId = window.requestAnimationFrame(() => {
         setModeState("workcell");
-        setTelemetry((prev) =>
-          prev.mode === "workcell" ? prev : { ...prev, mode: "workcell" }
-        );
+        patchTelemetry({ mode: "workcell" });
       });
       return () => window.cancelAnimationFrame(rafId);
     }
@@ -242,11 +258,7 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
       setModeState("editorial");
       setAiActiveState(false);
       setSelectedModule(null);
-      setTelemetry((prev) =>
-        prev.mode === "editorial" && prev.activeModule === null && !prev.aiActive
-          ? prev
-          : { ...prev, mode: "editorial", activeModule: null, aiActive: false }
-      );
+      patchTelemetry({ mode: "editorial", activeModule: null, aiActive: false });
     });
     return () => window.cancelAnimationFrame(rafId);
   }, [pathname, isPrivate]);
@@ -301,7 +313,7 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const pushTelemetry = useCallback((snapshot: TelemetrySnapshot) => {
-    setTelemetry(snapshot);
+    publishTelemetry(snapshot);
   }, []);
 
   const notifyWebglFailed = useCallback(() => {
@@ -310,9 +322,7 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
 
   const syncSelectedWorkcellModule = useCallback((moduleId: WorkcellModuleId | null) => {
     setSelectedModule(moduleId);
-    setTelemetry((prev) =>
-      prev.activeModule === moduleId ? prev : { ...prev, activeModule: moduleId }
-    );
+    patchTelemetry({ activeModule: moduleId });
   }, []);
 
   const setMode = useCallback((nextMode: RobotStageMode) => {
@@ -323,6 +333,10 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
       controllerRef.current?.setAiActive(false);
     }
     controllerRef.current?.setMode(nextMode);
+    patchTelemetry({
+      mode: nextMode,
+      ...(nextMode === "editorial" ? { activeModule: null, aiActive: false } : {}),
+    });
   }, []);
 
   const openWorkcell = useCallback((moduleId?: WorkcellModuleId) => {
@@ -333,14 +347,9 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
       setSelectedModule(moduleId);
       controllerRef.current?.setAiActive(false);
       controllerRef.current?.selectWorkcellModule(moduleId);
-      setTelemetry((prev) => ({
-        ...prev,
-        mode: "workcell",
-        activeModule: moduleId,
-        aiActive: false,
-      }));
+      patchTelemetry({ mode: "workcell", activeModule: moduleId, aiActive: false });
     } else {
-      setTelemetry((prev) => ({ ...prev, mode: "workcell" }));
+      patchTelemetry({ mode: "workcell" });
     }
   }, []);
 
@@ -350,12 +359,7 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
     setSelectedModule(null);
     controllerRef.current?.setAiActive(false);
     controllerRef.current?.setMode("editorial");
-    setTelemetry((prev) => ({
-      ...prev,
-      mode: "editorial",
-      activeModule: null,
-      aiActive: false,
-    }));
+    patchTelemetry({ mode: "editorial", activeModule: null, aiActive: false });
   }, []);
 
   const selectWorkcellModule = useCallback((moduleId: WorkcellModuleId | null) => {
@@ -365,11 +369,11 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
       controllerRef.current?.setAiActive(false);
     }
     controllerRef.current?.selectWorkcellModule(moduleId);
-    setTelemetry((prev) => ({
-      ...prev,
-      activeModule: moduleId,
-      aiActive: moduleId !== null ? false : prev.aiActive,
-    }));
+    patchTelemetry(
+      moduleId !== null
+        ? { activeModule: moduleId, aiActive: false }
+        : { activeModule: null }
+    );
   }, []);
 
   const setHoverPose = useCallback((poseKey: string | null) => {
@@ -399,13 +403,13 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
   const setAiActive = useCallback((v: boolean) => {
     setAiActiveState(v);
     controllerRef.current?.setAiActive(v);
-    setTelemetry((prev) => ({ ...prev, aiActive: v }));
+    patchTelemetry({ aiActive: v });
   }, []);
 
   const setAiMode = useCallback((m: AiControlMode) => {
     setAiModeState(m);
     controllerRef.current?.setAiMode(m);
-    setTelemetry((prev) => ({ ...prev, aiMode: m }));
+    patchTelemetry({ aiMode: m });
   }, []);
 
   const setAiTargetMm = useCallback((xyz: Vec3Tuple) => {
@@ -427,7 +431,6 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<InternalStageContextValue>(
     () => ({
-      telemetry,
       mode,
       setMode,
       openWorkcell,
@@ -449,8 +452,10 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
       forceEnable3D,
       is3DEnabled,
       tier,
+      tierReady,
       reducedMotion,
       isPrivate,
+      isStageRoute,
       routeVariant,
       registerController,
       pushTelemetry,
@@ -458,7 +463,6 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
       syncSelectedWorkcellModule,
     }),
     [
-      telemetry,
       mode,
       setMode,
       openWorkcell,
@@ -480,8 +484,10 @@ export function RobotStageProvider({ children }: { children: ReactNode }) {
       forceEnable3D,
       is3DEnabled,
       tier,
+      tierReady,
       reducedMotion,
       isPrivate,
+      isStageRoute,
       routeVariant,
       registerController,
       pushTelemetry,
@@ -529,11 +535,15 @@ export function RobotArmStageCanvas() {
   const localControllerRef = useRef<RobotStageSceneController | null>(null);
 
   const isPrivate = ctx?.isPrivate ?? true;
+  const isStageRoute = ctx?.isStageRoute ?? false;
   const is3DEnabled = ctx?.is3DEnabled ?? false;
   const tier = ctx?.tier ?? "tier1";
+  const tierReady = ctx?.tierReady ?? false;
   const reducedMotion = ctx?.reducedMotion ?? false;
   const mode = ctx?.mode ?? "editorial";
   const routeVariant = ctx?.routeVariant ?? "ambient";
+
+  const shouldMountWebGL = !isPrivate && is3DEnabled && (isStageRoute || mode === "workcell");
 
   const registerController = ctx?.registerController;
   const pushTelemetry = ctx?.pushTelemetry;
@@ -548,9 +558,9 @@ export function RobotArmStageCanvas() {
     initialRouteVariantRef.current = routeVariant;
   }, [mode, routeVariant]);
 
-  // Mount single WebGL context immediately at t = 0 ms (zero IntroGate / requestIdleCallback delay)
+  // Mount single WebGL context only AFTER synchronous tier detection and only on '/', '/classic', or explicit 3D Lab
   useEffect(() => {
-    if (isPrivate || !is3DEnabled) return;
+    if (!tierReady || !shouldMountWebGL) return;
     const container = containerRef.current;
     if (!container) return;
 
@@ -593,9 +603,9 @@ export function RobotArmStageCanvas() {
       localControllerRef.current?.dispose();
       localControllerRef.current = null;
     };
-    // Deliberately excludes `routeVariant` and `mode` so navigating between public routes keeps 1 WebGL context!
+    // Deliberately excludes `routeVariant` and `mode` so navigating between '/' and '/classic' keeps 1 WebGL context!
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPrivate, is3DEnabled, tier, reducedMotion]);
+  }, [tierReady, shouldMountWebGL, tier, reducedMotion]);
 
   // Forward route variant updates without recreating the WebGL context
   useEffect(() => {
@@ -612,6 +622,11 @@ export function RobotArmStageCanvas() {
     return null;
   }
 
+  // On reading routes (/projects, /skills, /certificates, /contact) skip WebGL until user clicks 3D Lab
+  if (!isStageRoute && mode !== "workcell") {
+    return <div className="css-grid-backdrop" aria-hidden="true" />;
+  }
+
   if (!is3DEnabled) {
     // On Tier 3 / reduced-motion / WebGL unavailable, render static Blender fallback behind editorial fallback on '/' & '/classic'
     if (pathname === "/" || routeVariant === "editorial" || mode === "workcell") {
@@ -622,7 +637,7 @@ export function RobotArmStageCanvas() {
         />
       );
     }
-    return null;
+    return <div className="css-grid-backdrop" aria-hidden="true" />;
   }
 
   return (

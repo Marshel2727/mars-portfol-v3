@@ -12,7 +12,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy all other backend files
 COPY . .
-RUN chmod +x scripts/start.sh
+RUN sed -i 's/\r$//' scripts/start.sh && chmod +x scripts/start.sh
 
 # Expose the Flask port
 EXPOSE 5000
